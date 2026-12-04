@@ -14,7 +14,6 @@ export interface LeafletMapProps {
   bestIds: ReadonlySet<string>;
   selectedId?: string | null;
   onSelect?: (id: string) => void;
-  theme: 'light' | 'dark';
   interactive?: boolean;
   zoom?: number;
   /** Extra bottom padding (px) so pins aren't hidden behind the bottom sheet. */
@@ -25,11 +24,15 @@ export interface LeafletMapProps {
   fitToStations?: boolean;
 }
 
-const TILES = {
-  light: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-};
-const ATTRIBUTION = '&copy; OpenStreetMap &copy; CARTO';
+/**
+ * Plan IGN v2 (Géoplateforme, Etalab 2.0): free, no API key, France + DROM.
+ * (CARTO basemaps now answer every keyless request with an "API KEY REQUIRED" tile.)
+ * One layer for both themes: dark mode is a CSS filter on the tile pane (map.css).
+ */
+const TILE_URL =
+  'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2' +
+  '&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+const ATTRIBUTION = '&copy; <a href="https://www.ign.fr/" target="_blank" rel="noopener">IGN</a>';
 
 function pinHtml(label: string, best: boolean, selected: boolean) {
   return `<span class="price-pin${best ? ' price-pin--best' : ''}${selected ? ' price-pin--selected' : ''}">${label}</span>`;
@@ -52,7 +55,6 @@ function LeafletMapImpl({
   bestIds,
   selectedId,
   onSelect,
-  theme,
   interactive = true,
   zoom = 14,
   bottomInset = 0,
@@ -61,7 +63,6 @@ function LeafletMapImpl({
 }: LeafletMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tilesRef = useRef<L.TileLayer | null>(null);
   const markersRef = useRef(new Map<string, MarkerEntry>());
   const userRef = useRef<L.Marker | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -84,6 +85,7 @@ function LeafletMapImpl({
       tapHold: false,
     }).setView([center.lat, center.lon], zoom);
     map.attributionControl.setPrefix(false);
+    L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19, detectRetina: true }).addTo(map);
     mapRef.current = map;
     const markers = markersRef.current;
     // The container may get its final size after mount (flex layout, lazy CSS): keep Leaflet in sync.
@@ -103,20 +105,11 @@ function LeafletMapImpl({
       resize.disconnect();
       map.remove();
       mapRef.current = null;
-      tilesRef.current = null;
       userRef.current = null;
       markers.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Tiles follow the theme.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    tilesRef.current?.remove();
-    tilesRef.current = L.tileLayer(TILES[theme], { attribution: ATTRIBUTION, maxZoom: 19, subdomains: 'abc', detectRetina: true }).addTo(map);
-  }, [theme]);
 
   // Recenter + user dot when the reference position changes.
   useEffect(() => {

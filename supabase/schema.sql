@@ -29,6 +29,15 @@ create table if not exists public.price_alerts (
 );
 create index if not exists price_alerts_user_idx on public.price_alerts (user_id);
 
+-- Table privileges for the Data API. Recent Supabase projects no longer grant them by default
+-- to tables created in SQL: without these, every request fails with 403 "permission denied for table".
+-- Only signed-in users get access; RLS below still restricts them to their own rows.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.preferences  to authenticated;
+grant select, insert, update, delete on public.favorites    to authenticated;
+grant select, insert, update, delete on public.price_alerts to authenticated;
+revoke all on public.preferences, public.favorites, public.price_alerts from anon;
+
 -- Row Level Security: each user only sees their own rows.
 alter table public.preferences  enable row level security;
 alter table public.favorites    enable row level security;

@@ -27,7 +27,7 @@ export async function mockNetwork(page: Page, stats: ApiStats = { stationRequest
       headers: { 'access-control-allow-origin': '*' },
     }),
   );
-  await page.route(/basemaps\.cartocdn\.com/, (route) => route.fulfill({ body: PNG_1x1, contentType: 'image/png' }));
+  await page.route(/data\.geopf\.fr\/wmts/, (route) => route.fulfill({ body: PNG_1x1, contentType: 'image/png' }));
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({ body: '', contentType: 'text/css' }));
   return stats;
 }

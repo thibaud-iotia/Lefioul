@@ -16,6 +16,14 @@ test.describe('1a · Carte + 2b · Bottom sheet', () => {
     await expect(rows.first()).toContainText('1,66');
   });
 
+  test('base map comes from Plan IGN (keyless), never from CARTO', async ({ page }) => {
+    // CARTO now serves an "API KEY REQUIRED" image to keyless requests.
+    const tiles = page.locator('.leaflet-tile-pane img');
+    await expect(tiles.first()).toHaveAttribute('src', /^https:\/\/data\.geopf\.fr\/wmts\?.*LAYER=GEOGRAPHICALGRIDSYSTEMS\.PLANIGNV2/);
+    expect(await tiles.evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).src.includes('cartocdn')).length)).toBe(0);
+    await expect(page.locator('.leaflet-control-attribution')).toContainText('IGN');
+  });
+
   test('tapping a pin opens the station sheet', async ({ page }) => {
     await page.locator('.price-pin', { hasText: '1,72' }).click();
     const sheet = page.getByTestId('station-sheet');

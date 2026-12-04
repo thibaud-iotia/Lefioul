@@ -48,7 +48,7 @@ export default defineConfig(({ mode }) => {
               },
             },
             {
-              urlPattern: /^https:\/\/[abc]\.basemaps\.cartocdn\.com\/.*/,
+              urlPattern: /^https:\/\/data\.geopf\.fr\/wmts\?.*/,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'map-tiles',

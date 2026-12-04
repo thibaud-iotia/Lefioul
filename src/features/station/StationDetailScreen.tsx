@@ -15,7 +15,6 @@ import { useFavoriteIds, useToggleFavorite } from '../favorites/useFavorites';
 import { LazyMap } from '../map/LazyMap';
 import { usePreferences } from '../preferences/usePreferences';
 import { useStation } from '../stations/useStations';
-import { useResolvedTheme } from '../theme/ThemeController';
 import { WeekHours } from './WeekHours';
 import './station.css';
 
@@ -28,7 +27,6 @@ function StationDetailScreen() {
   const { history } = useServices();
   const { prefs } = usePreferences();
   const fuel = prefs.fuel;
-  const theme = useResolvedTheme();
   const { station, isLoading } = useStation(id);
   const { set: favorites } = useFavoriteIds();
   const toggleFavorite = useToggleFavorite();
@@ -68,7 +66,7 @@ function StationDetailScreen() {
       </div>
 
       <div className="detail__map">
-        <LazyMap center={station.position} stations={single} fuel={fuel} bestIds={NO_BEST} theme={theme} interactive={false} zoom={15} showUser={false} />
+        <LazyMap center={station.position} stations={single} fuel={fuel} bestIds={NO_BEST} interactive={false} zoom={15} showUser={false} />
       </div>
 
       <div className="screen__body detail__body">

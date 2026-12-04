@@ -7,7 +7,7 @@ Maquettes : projet Claude Design « Maquettes Stations » (light + dark), design
 ## Stack
 
 - React 19 + TypeScript + Vite 6, React Router 7 (`HashRouter` : GitHub Pages n'a pas de rewrites SPA)
-- TanStack Query (cache serveur), Leaflet + tuiles CARTO/OSM (chargé à la demande)
+- TanStack Query (cache serveur), Leaflet + tuiles Plan IGN (Géoplateforme, sans clé) (chargé à la demande)
 - Prix en temps réel : [open data prix-carburants](https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/) ; géocodage : [Base Adresse Nationale](https://adresse.data.gouv.fr/api-doc/adresse)
 - Comptes, favoris, préférences, alertes : Supabase (repli sur des comptes locaux au navigateur s'il n'est pas configuré)
 - PWA : manifest, icônes iOS, service worker Workbox (prix en stale-while-revalidate, tuiles en cache-first)
