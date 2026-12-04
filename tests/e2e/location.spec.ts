@@ -74,9 +74,12 @@ test.describe('Position · saisie manuelle d’une adresse', () => {
     await app.signUp();
     await page.getByRole('button', { name: 'Passer' }).tap();
     await app.tab('Carte').tap();
-    await expect(page.getByText('Où es-tu ?')).toBeVisible();
+    // Home shows the same "Où es-tu ?" prompt: wait for the map tab's own one, or the input
+    // filled while the lazy MapScreen chunk loads is replaced by a fresh, empty one.
+    const mapPrompt = page.locator('.map-screen--empty');
+    await expect(mapPrompt.getByText('Où es-tu ?')).toBeVisible();
 
-    const input = page.getByPlaceholder('Adresse ou ville…');
+    const input = mapPrompt.getByPlaceholder('Adresse ou ville…');
     await input.fill('Bellecour');
     await input.press('Enter');
     await expectMapWithStations(page);

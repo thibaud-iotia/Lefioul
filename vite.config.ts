@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => {
       react(),
       VitePWA({
         registerType: 'autoUpdate',
+        // Registered from src/app/pwa.ts (update checks + reload), not the bare registerSW.js script.
+        injectRegister: false,
         // Disabled in e2e runs so Playwright route mocks are never bypassed by the SW cache.
         disable: env.VITE_DISABLE_PWA === '1',
         includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
@@ -51,7 +53,10 @@ export default defineConfig(({ mode }) => {
               urlPattern: /^https:\/\/data\.geopf\.fr\/wmts\?.*/,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'map-tiles',
+                // New name: the old `map-tiles` cache held CARTO tiles and is purged by src/app/pwa.ts.
+                cacheName: 'map-tiles-ign',
+                // Tiles are fetched with CORS (crossOrigin) → real 200s, never opaque responses.
+                cacheableResponse: { statuses: [200] },
                 expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 14 },
               },
             },

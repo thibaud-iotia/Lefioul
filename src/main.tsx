@@ -4,6 +4,11 @@ import './styles/global.css';
 import { App } from './app/App';
 import { createServices } from './app/services';
 import { createQueryClient } from './app/queryClient';
+import { registerSW } from 'virtual:pwa-register';
+import { setupPwa } from './app/pwa';
+
+// Keep installed clients on the latest deploy (no-op stub when the PWA is disabled / in dev).
+setupPwa({ register: registerSW });
 
 // Apply the stored theme before React renders → no light/dark flash on launch.
 try {
