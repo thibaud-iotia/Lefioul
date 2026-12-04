@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "test:perf": "vitest run src/perf",
     "test:e2e": "playwright test",
+    "bench:map": "playwright test -c tests/bench/playwright.config.ts",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

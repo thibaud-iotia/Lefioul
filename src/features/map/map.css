@@ -7,6 +7,11 @@
   font-family: var(--font-body);
   background: var(--map-bg);
 }
+/* Once Leaflet runs, a tile still loading shows the map's own paper colour (filtered Plan IGN land)
+   instead of the striped placeholder, so it reads as blank land rather than a grey square. */
+.leaflet-container.map-surface {
+  background: var(--map-paper);
+}
 .leaflet-control-attribution {
   font-size: 9px;
   background: color-mix(in srgb, var(--surface-card) 70%, transparent) !important;

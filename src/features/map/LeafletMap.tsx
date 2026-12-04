@@ -60,6 +60,8 @@ function LeafletMapImpl({
   onSelectRef.current = onSelect;
   const centerRef = useRef(center);
   centerRef.current = center;
+  const bottomInsetRef = useRef(bottomInset);
+  bottomInsetRef.current = bottomInset;
 
   // Create map once.
   useEffect(() => {
@@ -76,7 +78,8 @@ function LeafletMapImpl({
       tapHold: false,
     }).setView([center.lat, center.lon], zoom);
     map.attributionControl.setPrefix(false);
-    for (const layer of createBaseLayers({ interactive })) layer.addTo(map);
+    // Tiles under the bottom sheet download after the visible ones.
+    for (const layer of createBaseLayers({ interactive, obscuredBottom: () => bottomInsetRef.current })) layer.addTo(map);
     mapRef.current = map;
     const markers = markersRef.current;
     // The container may get its final size after mount (flex layout, lazy CSS): keep Leaflet in sync.

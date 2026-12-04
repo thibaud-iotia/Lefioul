@@ -83,6 +83,8 @@
   --screen-glow-green: rgba(18, 209, 142, 0.15);
   --map-bg: #e3e8f0;
   --map-road: rgba(255, 255, 255, 0.9);
+  /* Plan IGN land colour once map.css has filtered it: shown where a tile hasn't loaded yet. */
+  --map-paper: #e6e3dc;
   --price-best: var(--green-500);
   --brand-text: var(--red-600);
   --brand-border: var(--red-200);
@@ -129,6 +131,7 @@
   --screen-glow-green: rgba(18, 209, 142, 0.18);
   --map-bg: #14151f;
   --map-road: rgba(255, 255, 255, 0.06);
+  --map-paper: #1b1a18;
   --price-best: var(--green-300);
   --brand-text: var(--red-300);
   --brand-border: rgba(255, 61, 87, 0.4);

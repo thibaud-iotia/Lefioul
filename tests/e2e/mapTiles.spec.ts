@@ -70,6 +70,62 @@ test.describe('Carte · chargement des tuiles', () => {
   });
 });
 
+/** Map tab tiles answered after `ms`, as a slow mobile link would: records request order and concurrency. */
+async function slowTiles(page: Page, ms: number) {
+  const log = { urls: [] as string[], pending: 0, maxPending: 0 };
+  const seen = new Set<string>();
+  await page.route(TILE, async (route) => {
+    const url = route.request().url();
+    // Tiles already loaded (home preview) skip the queue, like real cache hits: not counted.
+    const fresh = !seen.has(url);
+    seen.add(url);
+    if (fresh) {
+      log.urls.push(url);
+      log.pending += 1;
+      log.maxPending = Math.max(log.maxPending, log.pending);
+    }
+    await new Promise((r) => setTimeout(r, ms));
+    if (fresh) log.pending -= 1;
+    await route
+      .fulfill({ body: PNG_1x1, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } })
+      .catch(() => undefined);
+  });
+  return log;
+}
+
+const PNG_1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const zoomOf = (url: string) => Number(new URL(url).searchParams.get('TILEMATRIX'));
+
+test.describe('Carte · file de téléchargement des tuiles', () => {
+  test.beforeEach(async ({ app, page }) => {
+    await app.ready();
+    const preview = page.getByTestId('home-screen').getByTestId('map');
+    await expect(preview.locator('.leaflet-tile:not(.leaflet-tile-loaded)')).toHaveCount(0);
+  });
+
+  test('on a slow link, tiles go by priority: low-res on screen, crisp on screen, then the prefetch ring', async ({ page, app }) => {
+    const log = await slowTiles(page, 500);
+    await app.tab('Carte').click();
+    await mapTilesSettled(page);
+    // Map tab at zoom 14: underlay tiles are TILEMATRIX=14, crisp retina tiles TILEMATRIX=15.
+    const zooms = log.urls.map(zoomOf);
+    expect(zooms.slice(0, 4)).toEqual([14, 14, 14, 14]);
+    // Stock Leaflet requests the whole underlay (prefetch ring included) before any crisp tile;
+    // the queue sends the on-screen crisp tiles before the off-screen ring.
+    expect(zooms.lastIndexOf(14), 'last underlay request').toBeGreaterThan(zooms.indexOf(15));
+  });
+
+  test('a handful of downloads at a time instead of the whole screen at once', async ({ page, app }) => {
+    // 500 ms per tile: neither fast nor slow for the adaptive limit, which stays at its minimum (6).
+    const log = await slowTiles(page, 500);
+    await app.tab('Carte').click();
+    await mapTilesSettled(page);
+    expect(log.urls.length).toBeGreaterThan(12);
+    expect(log.maxPending).toBeGreaterThan(1);
+    expect(log.maxPending, 'tile downloads in flight at once').toBeLessThanOrEqual(6);
+  });
+});
+
 test.describe('Carte · données mobiles', () => {
   test('first opening of the map stays within a tile budget', async ({ page, app }) => {
     await app.ready();
@@ -85,6 +141,27 @@ test.describe('Carte · données mobiles', () => {
     // Phone screen: crisp retina grid (~24-32 tiles) + low-res underlay with its prefetch ring (~20).
     // Tiles the home preview already fetched may come from the memory cache (Chromium), hence an upper bound only.
     expect(tiles.n, 'tile requests to open the map').toBeLessThanOrEqual(60);
+  });
+});
+
+test.describe('Carte · zones pas encore chargées', () => {
+  test('show the map paper colour, not the striped placeholder', async ({ app, page }) => {
+    await app.ready();
+    await app.tab('Carte').click();
+    const host = page.getByTestId('map-screen').getByTestId('map');
+    await expect(host).toHaveClass(/leaflet-container/);
+    const style = await host.evaluate((el) => {
+      const probe = document.createElement('div');
+      probe.style.background = 'var(--map-paper)';
+      document.body.appendChild(probe);
+      const paper = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const cs = getComputedStyle(el);
+      return { image: cs.backgroundImage, color: cs.backgroundColor, paper };
+    });
+    expect(style.image).toBe('none');
+    expect(style.color).toBe(style.paper);
+    expect(style.paper).not.toBe('rgba(0, 0, 0, 0)');
   });
 });
 

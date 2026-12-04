@@ -20,19 +20,234 @@ const MAX_ZOOM = 19;
  */
 export const UNDERLAY_PREFETCH_PX = 128;
 
-export interface PrefetchTileLayerOptions extends L.TileLayerOptions {
-  /** Extra CSS px loaded on every side of the viewport. */
-  prefetchMargin?: number;
+/**
+ * Tile downloads in flight at once on the interactive map. Plan IGN tiles are 30-90 kB PNGs and
+ * HTTP/2 shares the link evenly between streams: firing the 50+ requests of a retina screen at
+ * once delays every tile until nearly all of them have arrived (simulated 4G: map blank for 2 s,
+ * then filled in one go). A few at a time arrive one after the other, in priority order (see
+ * `tileRank`). The right number depends on the link (bandwidth × server latency of ~200 ms): the
+ * queue starts low and adapts, see `TileScheduler`. Tuned with tests/bench (npm run bench:map).
+ */
+export const MIN_TILES_IN_FLIGHT = 6;
+export const MAX_TILES_IN_FLIGHT = 16;
+/** A tile downloaded this fast while others wait: the link keeps up, one more slot. */
+export const FAST_TILE_MS = 400;
+/** A tile this slow: tiles are queuing on the link, a quarter fewer slots. */
+export const SLOW_TILE_MS = 700;
+
+/** A tile that loads faster than this came from a cache: shown at once instead of fading in. */
+export const CACHED_LOAD_MS = 50;
+/** Leaflet's tile fade-in (GridLayer._updateOpacity). */
+const FADE_MS = 200;
+
+/* ------------------------------------------------------------------------------------------------
+ * Download queue
+ * ---------------------------------------------------------------------------------------------- */
+
+/**
+ * Ranks are `tier * RANK_TIER + distance`. Tiers, low-res then crisp for each area: 0-1 on screen,
+ * 2-3 under the bottom sheet, 4-5 prefetch ring (from `PREFETCH_TIER` up: capped slots).
+ */
+export const RANK_TIER = 1e6;
+export const OBSCURED_TIER = 2;
+export const PREFETCH_TIER = 4;
+
+export interface TileRequest {
+  img: HTMLImageElement;
+  url: string;
+  /** Download priority, lower first; null once the tile is no longer wanted. */
+  rank(): number | null;
+  /** The request left the queue unloaded because `rank()` returned null. */
+  drop(): void;
 }
 
-interface GridLayerInternals {
-  _getTiledPixelBounds(center: L.LatLng): L.Bounds;
+/** Tile URLs loaded during this session: the memory/HTTP cache or the service worker answers them. */
+const sessionTiles = new Set<string>();
+const SESSION_TILES_MAX = 4000;
+
+export interface TileSchedulerOptions {
+  /** Range of the adaptive download limit (equal values: fixed limit). */
+  minInFlight?: number;
+  maxInFlight?: number;
+  /** A request that neither loads nor fails within this many ms gives its slot back. */
+  stallMs?: number;
+  /** URLs known to be cached: they skip the queue. Defaults to the tiles loaded this session. */
+  cached?: Set<string>;
 }
 
 /**
- * TileLayer that also loads tiles within `prefetchMargin` CSS px around the viewport. Leaflet
- * loads only the visible grid; `keepBuffer` affects pruning, not loading. Tiles are still requested
- * nearest-first, so the visible ones go out before the ring.
+ * Map-wide download queue for tile images: at most `limit` network requests at once, handed out by
+ * rank each time a slot frees up, so the first paint and each pan get the tiles that matter first
+ * instead of all of them late. Off-screen (prefetch) tiles may hold half the slots at most, so a
+ * pan's visible tiles never wait behind them. Tiles already loaded this session skip the queue.
+ *
+ * `limit` starts at `minInFlight` (slow 4G: more would only share the same bandwidth) and grows by
+ * one for each tile downloaded within `FAST_TILE_MS` while others wait (5G, Wi-Fi: the server
+ * latency, not the link, is the bottleneck), down by a quarter after a tile slower than
+ * `SLOW_TILE_MS`. Halved once everything is loaded.
+ */
+export class TileScheduler {
+  readonly minInFlight: number;
+  readonly maxInFlight: number;
+  /** Current download limit. */
+  limit: number;
+  private readonly stallMs: number;
+  private readonly cached: Set<string>;
+  private queue: TileRequest[] = [];
+  private inFlight = new Map<HTMLImageElement, { timer: ReturnType<typeof setTimeout>; prefetch: boolean }>();
+  private started = new WeakMap<HTMLImageElement, number>();
+  private flushQueued = false;
+
+  constructor({ minInFlight = MIN_TILES_IN_FLIGHT, maxInFlight = MAX_TILES_IN_FLIGHT, stallMs = 10_000, cached = sessionTiles }: TileSchedulerOptions = {}) {
+    this.minInFlight = Math.min(minInFlight, maxInFlight);
+    this.maxInFlight = maxInFlight;
+    this.limit = this.minInFlight;
+    this.stallMs = stallMs;
+    this.cached = cached;
+  }
+
+  /** Requests waiting for a slot. */
+  get queued() {
+    return this.queue.length;
+  }
+
+  /** Network requests in flight. */
+  get active() {
+    return this.inFlight.size;
+  }
+
+  request(req: TileRequest) {
+    if (this.cached.has(req.url)) {
+      this.load(req, false, false);
+      return;
+    }
+    this.queue.push(req);
+    this.scheduleFlush();
+  }
+
+  /** The tile left the map: forget it, or free its slot if it was downloading. */
+  cancel(img: HTMLImageElement) {
+    const i = this.queue.findIndex((r) => r.img === img);
+    if (i !== -1) this.queue.splice(i, 1);
+    this.release(img);
+  }
+
+  /** `performance.now()` when the tile's download started, if it has. */
+  startedAt(img: HTMLImageElement) {
+    return this.started.get(img);
+  }
+
+  private scheduleFlush() {
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    // Deferred, so the tiles that every layer adds on one map event are ranked together.
+    queueMicrotask(() => {
+      this.flushQueued = false;
+      this.flush();
+    });
+  }
+
+  private flush() {
+    let free = this.limit - this.inFlight.size;
+    if (free <= 0 || !this.queue.length) return;
+    let prefetchFree = Math.ceil(this.limit / 2);
+    for (const slot of this.inFlight.values()) if (slot.prefetch) prefetchFree -= 1;
+
+    const ranked: [number, TileRequest][] = [];
+    const dropped: TileRequest[] = [];
+    for (const req of this.queue) {
+      const rank = req.rank();
+      if (rank === null) dropped.push(req);
+      else ranked.push([rank, req]);
+    }
+    ranked.sort((a, b) => a[0] - b[0]);
+
+    const start: [TileRequest, boolean][] = [];
+    this.queue = [];
+    for (const [rank, req] of ranked) {
+      const prefetch = rank >= PREFETCH_TIER * RANK_TIER;
+      if (free > 0 && (!prefetch || prefetchFree > 0)) {
+        start.push([req, prefetch]);
+        free -= 1;
+        if (prefetch) prefetchFree -= 1;
+      } else {
+        this.queue.push(req);
+      }
+    }
+    for (const req of dropped) req.drop();
+    for (const [req, prefetch] of start) this.load(req, true, prefetch);
+  }
+
+  private load({ img, url }: TileRequest, network: boolean, prefetch: boolean) {
+    this.started.set(img, performance.now());
+    if (network) this.inFlight.set(img, { timer: setTimeout(() => this.release(img), this.stallMs), prefetch });
+    img.addEventListener(
+      'load',
+      () => {
+        // Leaflet swaps in an empty image to abort a tile: that one loads too, but caches nothing.
+        if (img.getAttribute('src') !== url) return this.release(img);
+        this.remember(url);
+        if (network && this.inFlight.has(img)) this.adapt(performance.now() - this.started.get(img)!);
+        this.release(img);
+      },
+      { once: true },
+    );
+    img.addEventListener('error', () => this.release(img), { once: true });
+    img.src = url;
+  }
+
+  private adapt(ms: number) {
+    if (ms <= FAST_TILE_MS && this.queue.length) this.limit = Math.min(this.maxInFlight, this.limit + 1);
+    else if (ms >= SLOW_TILE_MS) this.limit = Math.max(this.minInFlight, Math.floor(this.limit * 0.75));
+  }
+
+  private remember(url: string) {
+    this.cached.add(url);
+    if (this.cached.size > SESSION_TILES_MAX) this.cached.delete(this.cached.values().next().value!);
+  }
+
+  private release(img: HTMLImageElement) {
+    const slot = this.inFlight.get(img);
+    if (!slot) return;
+    clearTimeout(slot.timer);
+    this.inFlight.delete(img);
+    // All done: the next burst (a pan, maybe on another network) starts more cautious.
+    if (!this.inFlight.size && !this.queue.length) this.limit = Math.max(this.minInFlight, Math.ceil(this.limit / 2));
+    this.scheduleFlush();
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Tile layer
+ * ---------------------------------------------------------------------------------------------- */
+
+export interface PrefetchTileLayerOptions extends L.TileLayerOptions {
+  /** Extra CSS px loaded on every side of the viewport. */
+  prefetchMargin?: number;
+  /** Shared download queue (interactive map). Without one, tiles load as in stock Leaflet. */
+  scheduler?: TileScheduler;
+  /** Low-res layer: its tiles cover the screen 4× faster, so they go out before the crisp ones. */
+  lowRes?: boolean;
+  /** CSS px at the bottom of the map hidden by an overlay (bottom sheet): loaded after the rest. */
+  obscuredBottom?: () => number;
+}
+
+type TileRecord = { el: HTMLElement; coords: L.Coords; current: boolean; loaded?: number };
+
+interface TileLayerInternals {
+  _getTiledPixelBounds(center: L.LatLng): L.Bounds;
+  _removeTile(key: string): void;
+  _tileReady(coords: L.Coords, err: Error | undefined, tile: HTMLElement): void;
+}
+const stock = L.TileLayer.prototype as unknown as TileLayerInternals;
+
+/**
+ * TileLayer for the base map:
+ * - `prefetchMargin`: also loads tiles within that many CSS px around the viewport (Leaflet loads
+ *   only the visible grid; `keepBuffer` affects pruning, not loading);
+ * - `scheduler`: downloads through a shared priority queue instead of all at once;
+ * - with a scheduler, tiles that come back from a cache appear at once instead of fading in
+ *   square by square.
  */
 export class PrefetchTileLayer extends L.TileLayer {
   declare options: PrefetchTileLayerOptions;
@@ -42,7 +257,7 @@ export class PrefetchTileLayer extends L.TileLayer {
   }
 
   _getTiledPixelBounds(center: L.LatLng): L.Bounds {
-    const base = (L.TileLayer.prototype as unknown as GridLayerInternals)._getTiledPixelBounds.call(this, center);
+    const base = stock._getTiledPixelBounds.call(this, center);
     const margin = this.options.prefetchMargin ?? 0;
     const viewWidth = this._map.getSize().x;
     if (!margin || !viewWidth) return base;
@@ -50,13 +265,99 @@ export class PrefetchTileLayer extends L.TileLayer {
     const pad = margin * ((base.max!.x - base.min!.x) / viewWidth);
     return L.bounds(base.min!.subtract([pad, pad]), base.max!.add([pad, pad]));
   }
+
+  createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
+    const scheduler = this.options.scheduler;
+    if (!scheduler) return super.createTile(coords, done);
+    // Same <img> as Leaflet's TileLayer.createTile, but the queue sets its src.
+    const img = document.createElement('img');
+    L.DomEvent.on(img, 'load', L.Util.bind(this._tileOnLoad, this, done, img));
+    L.DomEvent.on(img, 'error', L.Util.bind(this._tileOnError, this, done, img));
+    if (this.options.crossOrigin || this.options.crossOrigin === '') {
+      img.crossOrigin = this.options.crossOrigin === true ? '' : this.options.crossOrigin;
+    }
+    if (typeof this.options.referrerPolicy === 'string') img.referrerPolicy = this.options.referrerPolicy;
+    img.alt = '';
+    // Leaflet files the tile under its unwrapped coords; they differ from `coords` only across the antimeridian.
+    const hint = this._tileCoordsToKey(coords);
+    scheduler.request({
+      img,
+      url: this.getTileUrl(coords),
+      rank: () => this.tileRank(img, hint),
+      drop: () => {
+        const key = this.keyOf(img, hint);
+        if (key) this._removeTile(key);
+      },
+    });
+    return img;
+  }
+
+  private keyOf(img: HTMLElement, hint?: string): string | undefined {
+    if (hint && this._tiles[hint]?.el === img) return hint;
+    for (const key in this._tiles) if (this._tiles[key]!.el === img) return key;
+    return undefined;
+  }
+
+  /**
+   * Queue order: on-screen low-res tiles (they cover the screen fastest), on-screen crisp tiles,
+   * then the same under the bottom sheet (it slides into view when the map is dragged up), then in
+   * the prefetch ring; nearest the centre of the unobscured map first. Null once the tile left the area to load (pan back, zoom): it is
+   * dropped without being downloaded.
+   */
+  tileRank(img: HTMLElement, hint?: string): number | null {
+    const key = this.keyOf(img, hint);
+    const tile = key ? (this._tiles[key] as unknown as TileRecord) : undefined;
+    const map = this._map;
+    if (!map || !tile || !tile.current || tile.coords.z !== this._tileZoom) return null;
+    const center = map.getCenter();
+    const size = this.getTileSize();
+    const { x, y } = tile.coords;
+    const rect = L.bounds([x * size.x, y * size.y], [(x + 1) * size.x, (y + 1) * size.y]);
+    if (!this._getTiledPixelBounds(center).overlaps(rect)) return null;
+
+    const view = stock._getTiledPixelBounds.call(this, center);
+    const scale = (view.max!.x - view.min!.x) / (map.getSize().x || 1); // tile px per CSS px
+    const hidden = Math.max(0, this.options.obscuredBottom?.() ?? 0) * scale;
+    const seen = L.bounds(view.min!, L.point(view.max!.x, Math.max(view.min!.y + 1, view.max!.y - hidden)));
+    const distance = rect.getCenter().distanceTo(seen.getCenter()) / scale;
+    const area = seen.overlaps(rect) ? 0 : view.overlaps(rect) ? OBSCURED_TIER : PREFETCH_TIER;
+    const tier = area + (this.options.lowRes ? 0 : 1);
+    return tier * RANK_TIER + distance;
+  }
+
+  _removeTile(key: string) {
+    const tile = this._tiles[key];
+    if (tile) this.options.scheduler?.cancel(tile.el as HTMLImageElement);
+    stock._removeTile.call(this, key);
+  }
+
+  _tileReady(coords: L.Coords, err: Error | undefined, img: HTMLElement) {
+    stock._tileReady.call(this, coords, err, img);
+    const started = this.options.scheduler?.startedAt(img as HTMLImageElement);
+    const tile = this._tiles[this._tileCoordsToKey(coords)] as unknown as TileRecord | undefined;
+    if (err || started === undefined || tile?.el !== img || tile.loaded === undefined) return;
+    if (performance.now() - started < CACHED_LOAD_MS) {
+      // Cache hit: skip the 200 ms fade, so a revisited area shows whole instead of square by square.
+      tile.loaded -= FADE_MS;
+      L.DomUtil.setOpacity(img, 1);
+    }
+  }
 }
+
+/* ------------------------------------------------------------------------------------------------
+ * Base map
+ * ---------------------------------------------------------------------------------------------- */
 
 export interface BaseLayerConfig {
   /** Pannable map (map tab) vs static preview (home card, station page). */
   interactive: boolean;
   /** High-DPI screen: defaults to Leaflet's own detection, used by `detectRetina`. */
   retina?: boolean;
+  /** CSS px at the bottom of the map hidden by the bottom sheet (interactive map). */
+  obscuredBottom?: () => number;
+  /** Download limit range (tests). */
+  minInFlight?: number;
+  maxInFlight?: number;
 }
 
 /**
@@ -68,31 +369,42 @@ export interface BaseLayerConfig {
  *   which takes ¼ of the requests, plus a prefetch ring. It fills in first and shows
  *   through wherever a crisp tile hasn't arrived yet. On a 1× screen it would duplicate the crisp layer.
  *
+ * On the interactive map the layers download through one queue (see `TileScheduler`): the
+ * underlay covers the screen first, then the crisp tiles sharpen it, centre first. Static
+ * previews load like stock Leaflet.
+ *
  * Both layers load *during* a pan (`updateWhenIdle: false`). Leaflet's mobile default waits for
  * the finger to lift, then fetches the whole screen at once.
  */
-export function createBaseLayers({ interactive, retina = L.Browser.retina }: BaseLayerConfig): L.TileLayer[] {
+export function createBaseLayers({ interactive, retina = L.Browser.retina, obscuredBottom, minInFlight, maxInFlight }: BaseLayerConfig): L.TileLayer[] {
   const common: PrefetchTileLayerOptions = {
     crossOrigin: true, // real CORS 200s, so the service worker can cache them (vite.config.ts)
     updateWhenIdle: false,
     updateInterval: 100,
     keepBuffer: 3,
   };
-  const crisp = new PrefetchTileLayer(TILE_URL, {
+  const crispOptions: PrefetchTileLayerOptions = {
     ...common,
     attribution: ATTRIBUTION,
     maxZoom: MAX_ZOOM,
     detectRetina: true,
     className: 'tiles-crisp',
     zIndex: 2,
-  });
-  if (!interactive || !retina) return [crisp];
+  };
+  if (!interactive) return [new PrefetchTileLayer(TILE_URL, crispOptions)];
+
+  const scheduler = new TileScheduler({ minInFlight, maxInFlight });
+  const crisp = new PrefetchTileLayer(TILE_URL, { ...crispOptions, scheduler, obscuredBottom });
+  if (!retina) return [crisp];
 
   const underlay = new PrefetchTileLayer(TILE_URL, {
     ...common,
     // Same zoom ceiling as the crisp layer, which loses one level to detectRetina's zoom + 1.
     maxZoom: MAX_ZOOM - 1,
     prefetchMargin: UNDERLAY_PREFETCH_PX,
+    lowRes: true,
+    scheduler,
+    obscuredBottom,
     className: 'tiles-underlay',
     zIndex: 1,
   });
