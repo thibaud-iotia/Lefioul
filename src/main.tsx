@@ -6,6 +6,10 @@ import { createServices } from './app/services';
 import { createQueryClient } from './app/queryClient';
 import { registerSW } from 'virtual:pwa-register';
 import { setupPwa } from './app/pwa';
+import { installViewportFix } from './app/viewport';
+
+// iOS 26 home-screen app reports a too-short viewport: size the page to the real screen.
+installViewportFix();
 
 // Keep installed clients on the latest deploy (no-op stub when the PWA is disabled / in dev).
 setupPwa({ register: registerSW });

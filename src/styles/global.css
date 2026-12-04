@@ -13,7 +13,9 @@ body,
 }
 
 html {
-  /* Safari only honours overscroll-behavior on the root element (not body): no page rubber-band. */
+  /* Real screen height in an iOS home-screen app, whose reported viewport is too short (see app/viewport.ts). */
+  height: var(--app-h, 100%);
+  /* Safari only honours overscroll-behavior on the root element (not body). */
   overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;

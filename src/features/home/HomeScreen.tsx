@@ -49,7 +49,7 @@ function HomeScreen() {
   const nearestPrice = nearest ? getPrice(nearest, fuel)?.value : undefined;
 
   return (
-    <Screen testId="home-screen">
+    <Screen tabs testId="home-screen">
       <div className="screen__header">
         <h1 className="title-xl screen__title">Bonjour {user.displayName}</h1>
         <PillSelect label="Carburant" tone="brand" size="lg" value={fuel} options={FUEL_OPTIONS} onChange={setFuel} />

@@ -1,8 +1,6 @@
 .map-screen {
   position: relative;
-  /* Exactly fills the TabShell content area above the tab bar (no 100dvh guess). */
-  flex: 1 1 0;
-  min-height: 0;
+  height: calc(var(--app-h, 100dvh) - var(--tabbar-h));
   overflow: hidden;
   background: var(--map-bg);
 }

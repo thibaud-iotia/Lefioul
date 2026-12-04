@@ -7,7 +7,7 @@ import { AuthProvider } from '../features/auth/AuthProvider';
 import { withAuthGuard } from '../features/auth/withAuthGuard';
 import { LocationProvider } from '../features/location/LocationProvider';
 import { ThemeController } from '../features/theme/ThemeController';
-import { SplashScreen, TabShell } from '../ui/layout';
+import { SplashScreen, TabBar } from '../ui/layout';
 import HomeScreen from '../features/home/HomeScreen';
 
 // Route-level code splitting. Home is eager (first paint); the rest loads on demand.
@@ -42,11 +42,12 @@ function usePrefetchRoutes() {
 function TabsLayout() {
   usePrefetchRoutes();
   return (
-    <TabShell>
+    <>
       <Suspense fallback={<SplashScreen />}>
         <Outlet />
       </Suspense>
-    </TabShell>
+      <TabBar />
+    </>
   );
 }
 

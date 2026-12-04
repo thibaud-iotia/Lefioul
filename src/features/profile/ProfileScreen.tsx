@@ -53,7 +53,7 @@ function ProfileScreen() {
   };
 
   return (
-    <Screen testId="profile-screen">
+    <Screen tabs testId="profile-screen">
       <div className="profile__head">
         <Avatar name={user.displayName} size="lg" />
         <div className="profile__id">

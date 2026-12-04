@@ -1,11 +1,11 @@
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
+import { memo, useEffect, useRef, type ReactNode } from 'react';
+import { NavLink } from 'react-router';
 import { House, List, Map as MapIcon, Star, User } from 'lucide-react';
 import './layout.css';
 
-export function Screen({ children, flush = false, testId }: { children: ReactNode; flush?: boolean; testId?: string }) {
+export function Screen({ children, tabs = false, flush = false, testId }: { children: ReactNode; tabs?: boolean; flush?: boolean; testId?: string }) {
   return (
-    <main className={`screen${flush ? ' screen--flush' : ''}`} data-testid={testId}>
+    <main className={`screen${tabs ? ' screen--tabs' : ''}${flush ? ' screen--flush' : ''}`} data-testid={testId}>
       {children}
     </main>
   );
@@ -32,29 +32,6 @@ export const TabBar = memo(function TabBar() {
     </nav>
   );
 });
-
-/**
- * Full-viewport shell for the tabbed screens: content scrolls inside its own container and the
- * tab bar sits below it in normal flow. The document itself never scrolls, so the bar stays pinned
- * to the bottom whatever the content height: no iOS rubber-band, toolbar or standalone-PWA drift
- * of a `position: fixed` bar, and no content hidden underneath it.
- */
-export function TabShell({ children }: { children: ReactNode }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const { pathname } = useLocation();
-  // One shared scroller for every tab: start each tab at the top, not at the previous tab's offset.
-  useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = 0;
-  }, [pathname]);
-  return (
-    <div className="tab-shell">
-      <div ref={scroller} className="tab-shell__content" data-testid="tab-shell-content">
-        {children}
-      </div>
-      <TabBar />
-    </div>
-  );
-}
 
 export function AppIcon({ size = 72, radius = 20 }: { size?: number; radius?: number }) {
   return (
