@@ -57,7 +57,9 @@ export default defineConfig(({ mode }) => {
                 cacheName: 'map-tiles-ign',
                 // Tiles are fetched with CORS (crossOrigin) → real 200s, never opaque responses.
                 cacheableResponse: { statuses: [200] },
-                expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 14 },
+                // Retina maps use 4× the tiles of a 1× map, plus the low-res underlay (src/features/map/tiles.ts):
+                // 2000 tiles (~45 kB each) covers the usual neighbourhoods. Purged first if storage runs short.
+                expiration: { maxEntries: 2000, maxAgeSeconds: 60 * 60 * 24 * 14, purgeOnQuotaError: true },
               },
             },
             {

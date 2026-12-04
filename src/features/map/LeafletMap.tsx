@@ -6,6 +6,7 @@ import type { FuelType } from '../../domain/fuel';
 import type { Coordinates } from '../../domain/geo';
 import { formatPrice } from '../../domain/format';
 import { getPrice, stationTitle, type StationView } from '../../domain/station';
+import { createBaseLayers } from './tiles';
 
 export interface LeafletMapProps {
   center: Coordinates;
@@ -23,16 +24,6 @@ export interface LeafletMapProps {
   /** Zoom so that `center` and every pin are visible (static previews). */
   fitToStations?: boolean;
 }
-
-/**
- * Plan IGN v2 (Géoplateforme, Etalab 2.0): free, no API key, France + DROM.
- * (CARTO basemaps now answer every keyless request with an "API KEY REQUIRED" tile.)
- * One layer for both themes: dark mode is a CSS filter on the tile pane (map.css).
- */
-const TILE_URL =
-  'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2' +
-  '&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
-const ATTRIBUTION = '&copy; <a href="https://www.ign.fr/" target="_blank" rel="noopener">IGN</a>';
 
 function pinHtml(label: string, best: boolean, selected: boolean) {
   return `<span class="price-pin${best ? ' price-pin--best' : ''}${selected ? ' price-pin--selected' : ''}">${label}</span>`;
@@ -85,7 +76,7 @@ function LeafletMapImpl({
       tapHold: false,
     }).setView([center.lat, center.lon], zoom);
     map.attributionControl.setPrefix(false);
-    L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19, detectRetina: true, crossOrigin: true }).addTo(map);
+    for (const layer of createBaseLayers({ interactive })) layer.addTo(map);
     mapRef.current = map;
     const markers = markersRef.current;
     // The container may get its final size after mount (flex layout, lazy CSS): keep Leaflet in sync.

@@ -66,6 +66,18 @@ test.describe('PWA build · no stale base map', () => {
     expect(sw).not.toMatch(/cacheName:\s*"map-tiles"/);
   });
 
+  test('tile cache is sized for retina maps and gives way when storage runs short', async ({ request }) => {
+    const sw = await (await request.get('sw.js')).text();
+    const tileRoute = sw.slice(sw.indexOf('map-tiles-ign'));
+    expect(tileRoute).toMatch(/maxEntries:\s*2e3|maxEntries:\s*2000/);
+    expect(tileRoute).toMatch(/purgeOnQuotaError:\s*(!0|true)/);
+  });
+
+  test('connection to the tile server is warmed up from the HTML (CORS, like the tiles)', async ({ request }) => {
+    const html = await (await request.get('./')).text();
+    expect(html).toMatch(/<link rel="preconnect" href="https:\/\/data\.geopf\.fr" crossorigin \/>/);
+  });
+
   test('worker is registered by the app bundle (update checks + reload), not registerSW.js', async ({ request }) => {
     const html = await (await request.get('./')).text();
     expect(html).not.toContain('registerSW.js');
