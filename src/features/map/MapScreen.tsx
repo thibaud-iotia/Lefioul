@@ -11,7 +11,6 @@ import { useLocationState } from '../location/LocationProvider';
 import { LocationPrompt } from '../location/LocationPrompt';
 import { usePreferences, useUpdatePreferences } from '../preferences/usePreferences';
 import { useFilteredStations } from '../stations/useStations';
-import { useResolvedTheme } from '../theme/ThemeController';
 import { LazyMap } from './LazyMap';
 import { StationSheet } from './StationSheet';
 import './mapScreen.css';
@@ -23,7 +22,6 @@ function MapScreen() {
   const { location } = useLocationState();
   const { prefs } = usePreferences();
   const updatePrefs = useUpdatePreferences();
-  const theme = useResolvedTheme();
   const [openOnly, setOpenOnly] = useState(false);
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('station');
@@ -57,7 +55,6 @@ function MapScreen() {
         bestIds={bestIds}
         selectedId={selectedId}
         onSelect={select}
-        theme={theme}
         bottomInset={selected ? 300 : 150}
       />
 

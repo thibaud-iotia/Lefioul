@@ -16,7 +16,6 @@ import { LocationPrompt } from '../location/LocationPrompt';
 import { LazyMap, preloadMap } from '../map/LazyMap';
 import { usePreferences, useUpdatePreferences } from '../preferences/usePreferences';
 import { useFilteredStations, useHighlights } from '../stations/useStations';
-import { useResolvedTheme } from '../theme/ThemeController';
 import './home.css';
 
 const FUEL_OPTIONS = FUEL_TYPES.map((f) => ({ value: f, label: FUEL_LABELS[f] }));
@@ -34,7 +33,6 @@ function HomeScreen() {
   const mapStations = useMemo(() => byPrice.slice(0, 5), [byPrice]);
   const { ids: favoriteIds } = useFavoriteIds();
   const triggered = useTriggeredAlerts();
-  const theme = useResolvedTheme();
   const setFuel = useCallback((f: FuelType) => updatePrefs({ fuel: f }), [updatePrefs]);
 
   // The map tab is the most likely next step: fetch its chunk when the browser is idle.
@@ -114,7 +112,6 @@ function HomeScreen() {
                 stations={mapStations}
                 fuel={fuel}
                 bestIds={bestIds}
-                theme={theme}
                 interactive={false}
                 zoom={13}
                 fitToStations
