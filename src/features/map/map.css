@@ -1,0 +1,24 @@
+.leaflet-host {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.leaflet-container {
+  font-family: var(--font-body);
+  background: var(--map-bg);
+}
+.leaflet-control-attribution {
+  font-size: 9px;
+  background: color-mix(in srgb, var(--surface-card) 70%, transparent) !important;
+  color: var(--text-muted);
+}
+.leaflet-control-attribution a {
+  color: var(--text-muted);
+}
+.pin-host {
+  background: none;
+  border: 0;
+}
+.theme-dark .leaflet-tile-pane {
+  filter: brightness(0.9);
+}

@@ -1,0 +1,108 @@
+.map-screen {
+  position: relative;
+  height: calc(100dvh - var(--tabbar-h));
+  overflow: hidden;
+  background: var(--map-bg);
+}
+.map-screen--empty {
+  display: flex;
+  align-items: center;
+  padding: 20px;
+  background: var(--surface-page);
+}
+.map-screen__top {
+  position: absolute;
+  z-index: 10;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: calc(var(--safe-top) + 8px) 16px 0;
+  pointer-events: none;
+}
+.map-screen__top > * {
+  pointer-events: auto;
+}
+.map-screen__top .chip-row {
+  margin: 0 -16px;
+  padding: 2px 16px 8px;
+}
+
+/* Bottom sheets (1a list + 2b station) */
+.sheet {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--surface-card);
+  box-shadow: var(--sheet-shadow);
+  animation: sheet-in var(--dur-slow) var(--ease-out);
+}
+.sheet--station {
+  gap: 12px;
+  padding: 10px 20px 16px;
+  touch-action: pan-x;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+.sheet__grip,
+.sheet__handle {
+  align-self: center;
+  width: 40px;
+  height: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--border-strong);
+}
+.sheet__handle {
+  height: 4px;
+  box-sizing: content-box;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
+  background-clip: padding-box;
+  margin: -8px 0;
+  cursor: pointer;
+}
+.sheet__title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sheet__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 700 22px / 1.2 var(--font-display);
+  color: var(--text-heading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.sheet__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sheet__hint {
+  align-self: flex-start;
+  font-size: 12px;
+}

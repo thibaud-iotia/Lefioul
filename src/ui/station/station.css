@@ -1,0 +1,186 @@
+/* Station rows / cards (mockups 1a, 1b, 2c) */
+.st-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 10px 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-page);
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+.st-row--card {
+  padding: 12px;
+  gap: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
+}
+.st-row--fav {
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
+}
+.st-row--best {
+  border-color: var(--best-border);
+}
+.st-row__thumb {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-inset);
+  color: var(--text-muted);
+}
+.st-row__main {
+  flex: 1;
+  min-width: 0;
+}
+.st-row__name {
+  display: block;
+  overflow: hidden;
+  color: var(--text-heading);
+  font-weight: 700;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-row__meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.st-row--fav .st-row__meta {
+  margin-top: 2px;
+  font-size: 13px;
+}
+.st-row__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.price {
+  font: 700 20px / 1.2 var(--font-mono);
+  color: var(--text-heading);
+}
+.price--best {
+  color: var(--price-best);
+}
+.price--sm {
+  font-size: inherit;
+  font-weight: 700;
+}
+
+/* Price pins on the map */
+.price-pin {
+  display: inline-block;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-heading);
+  font: 700 13px / 1.2 var(--font-mono);
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  transition: transform var(--dur-fast) var(--ease-out);
+  cursor: pointer;
+}
+.price-pin--best {
+  background: var(--grad-brand);
+  color: #fff;
+  box-shadow: var(--glow-brand);
+}
+.price-pin--selected {
+  transform: translate(-50%, -50%) scale(1.15);
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.user-dot {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--blue-300);
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 8px rgba(76, 141, 255, 0.2);
+  transform: translate(-50%, -50%);
+}
+
+/* Fuel price tiles (2b) */
+.price-tiles {
+  display: flex;
+  gap: 8px;
+}
+.price-tile {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-page);
+}
+.price-tile--active {
+  background: var(--brand-subtle);
+  border-color: var(--brand-border);
+}
+.price-tile__label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.price-tile .price {
+  font-size: 18px;
+}
+.price-tile--active .price {
+  color: var(--brand-text);
+}
+
+/* Price table (2a) */
+.price-table {
+  padding: 6px 16px;
+}
+.price-table__row {
+  display: flex;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.price-table__row:last-of-type {
+  border-bottom: 0;
+}
+.price-table__row span {
+  flex: 1;
+  font-weight: 600;
+}
+.price-table__row .price {
+  font-size: 18px;
+}
+.price-table__row--active .price {
+  font-size: 22px;
+  color: var(--price-best);
+}
+.price-table__foot {
+  padding-bottom: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.favorites__best {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--price-best);
+}
+
+/* Map background placeholder (before tiles load) */
+.map-surface {
+  background:
+    repeating-linear-gradient(32deg, transparent 0 60px, var(--map-road) 60px 66px),
+    repeating-linear-gradient(-58deg, transparent 0 90px, var(--map-road) 90px 95px),
+    var(--map-bg);
+}
