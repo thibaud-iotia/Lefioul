@@ -13,6 +13,8 @@ body,
 }
 
 html {
+  /* Safari only honours overscroll-behavior on the root element (not body): no page rubber-band. */
+  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }

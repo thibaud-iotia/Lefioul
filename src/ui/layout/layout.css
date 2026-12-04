@@ -12,9 +12,6 @@
   background-attachment: fixed;
   color: var(--text-body);
 }
-.screen--tabs {
-  padding-bottom: var(--tabbar-h);
-}
 .screen--flush {
   padding-top: 0;
 }
@@ -41,13 +38,33 @@
   flex: 1;
 }
 
-/* Tab bar */
-.tabbar {
+/* Tabbed screens shell: pinned to the viewport, only the content area scrolls (see TabShell). */
+.tab-shell {
   position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tab-shell__content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+:where(.tab-shell__content) > * {
+  flex: 1 0 auto;
+}
+
+/* Tab bar: in flow at the bottom of the shell, never position: fixed. */
+.tabbar {
+  position: relative;
   z-index: 50;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex: none;
   display: flex;
   justify-content: space-around;
   padding: 8px 0 calc(8px + var(--safe-bottom));

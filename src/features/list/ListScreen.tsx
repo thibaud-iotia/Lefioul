@@ -26,7 +26,7 @@ function ListScreen() {
   const setFuel = useCallback((f: FuelType) => updatePrefs({ fuel: f }), [updatePrefs]);
 
   return (
-    <Screen tabs testId="list-screen">
+    <Screen testId="list-screen">
       <div className="screen__header list__header">
         <h1 className="title-xl screen__title">Près de moi</h1>
         <Link to="/map" className="chip">

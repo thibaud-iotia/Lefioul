@@ -19,7 +19,7 @@ function FavoritesScreen() {
   const best = useMemo(() => (stations.length > 1 ? cheapest(stations, fuel) : undefined), [stations, fuel]);
 
   return (
-    <Screen tabs testId="favorites-screen">
+    <Screen testId="favorites-screen">
       <div className="screen__header" style={{ paddingTop: 16 }}>
         <h1 className="title-xl">Mes favoris</h1>
       </div>
