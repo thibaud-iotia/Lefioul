@@ -24,6 +24,12 @@ test.describe('1a · Carte + 2b · Bottom sheet', () => {
     await expect(page.locator('.leaflet-control-attribution')).toContainText('IGN');
   });
 
+  test('IGN tiles load over CORS so the service worker can cache them', async ({ page }) => {
+    const tile = page.locator('.leaflet-tile-pane img').first();
+    await expect(tile).toHaveAttribute('crossorigin', '');
+    await expect(tile).toHaveClass(/leaflet-tile-loaded/);
+    expect(await tile.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  });
   test('tapping a pin opens the station sheet', async ({ page }) => {
     await page.locator('.price-pin', { hasText: '1,72' }).click();
     const sheet = page.getByTestId('station-sheet');
@@ -47,5 +53,35 @@ test.describe('1a · Carte + 2b · Bottom sheet', () => {
     await page.getByRole('group', { name: 'Filtres' }).getByRole('button', { name: 'Ouvert' }).click();
     await expect(page.locator('.price-pin')).toHaveCount(4);
     await expect(page.locator('.price-pin--best')).toHaveText('1,72');
+  });
+});
+
+test.describe('PWA build · no stale base map', () => {
+  test('service worker caches IGN tiles under a new cache, never CARTO', async ({ request }) => {
+    const sw = await (await request.get('sw.js')).text();
+    expect(sw).toContain('data\\.geopf\\.fr');
+    expect(sw).toContain('map-tiles-ign');
+    expect(sw).not.toContain('cartocdn');
+    // Old `map-tiles` cache (CARTO "API KEY REQUIRED" tiles) is no longer written to.
+    expect(sw).not.toMatch(/cacheName:\s*"map-tiles"/);
+  });
+
+  test('worker is registered by the app bundle (update checks + reload), not registerSW.js', async ({ request }) => {
+    const html = await (await request.get('./')).text();
+    expect(html).not.toContain('registerSW.js');
+    expect((await request.get('registerSW.js')).status()).toBe(404);
+  });
+
+  test('a page whose lazy chunk vanished after a deploy reloads once', async ({ app, page }) => {
+    await app.ready();
+    const navigations: string[] = [];
+    page.on('framenavigated', (f) => f === page.mainFrame() && navigations.push(f.url()));
+    await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
+    await expect.poll(() => navigations.length).toBe(1);
+    // Immediate repeat: guarded, no reload loop.
+    await page.waitForLoadState('load');
+    await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
+    await page.waitForTimeout(500);
+    expect(navigations.length).toBe(1);
   });
 });

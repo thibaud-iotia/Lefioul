@@ -11,6 +11,7 @@ Maquettes : projet Claude Design « Maquettes Stations » (light + dark), design
 - Prix en temps réel : [open data prix-carburants](https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/) ; géocodage : [Base Adresse Nationale](https://adresse.data.gouv.fr/api-doc/adresse)
 - Comptes, favoris, préférences, alertes : Supabase (repli sur des comptes locaux au navigateur s'il n'est pas configuré)
 - PWA : manifest, icônes iOS, service worker Workbox (prix en stale-while-revalidate, tuiles en cache-first)
+- Mises à jour : `src/app/pwa.ts` revérifie le service worker au retour au premier plan et toutes les heures, recharge la page dès qu'une nouvelle version s'active (sinon une app iOS écran d'accueil garde l'ancien bundle) et purge les anciens caches.
 
 ## Architecture (SOLID)
 

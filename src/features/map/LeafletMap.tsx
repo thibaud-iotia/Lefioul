@@ -85,7 +85,7 @@ function LeafletMapImpl({
       tapHold: false,
     }).setView([center.lat, center.lon], zoom);
     map.attributionControl.setPrefix(false);
-    L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19, detectRetina: true }).addTo(map);
+    L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19, detectRetina: true, crossOrigin: true }).addTo(map);
     mapRef.current = map;
     const markers = markersRef.current;
     // The container may get its final size after mount (flex layout, lazy CSS): keep Leaflet in sync.
