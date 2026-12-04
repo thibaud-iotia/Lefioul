@@ -79,7 +79,8 @@ export default function OnboardingScreen() {
               {locating ? 'Localisation…' : 'Activer la localisation'}
             </Button>
             <div className="onb__or">ou saisir une adresse</div>
-            <AddressSearch placeholder="Adresse ou ville…" />
+            {/* Picking an address moves on, exactly like a successful geolocation. */}
+            <AddressSearch placeholder="Adresse ou ville…" onPicked={next} />
             {location && (
               <Button variant="secondary" block onClick={next}>
                 Continuer avec « {location.label} »
