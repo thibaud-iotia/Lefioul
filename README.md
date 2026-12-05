@@ -38,6 +38,7 @@ src/
 ## Performance
 
 - Code splitting par route, Leaflet et Supabase hors du chemin critique, préchargement en idle des onglets et de la carte.
+- Tuiles de l'onglet Carte préchargées depuis l'accueil quand le téléphone est inactif (`src/features/map/tilePreload.ts`) : couche floue d'abord, couche nette seulement si le réseau est rapide, rien en mode économie de données (`navigator.connection.saveData`) ni en 2G. La carte s'ouvre alors nette d'emblée (bench : 1 requête à l'ouverture au lieu de 33). Coût : ~2 Mo par position nouvelle, gratuit ensuite (service worker, 14 jours). Mesure : `npm run bench:map` (`BENCH_HOME=cold,preload`).
 - `React.memo` sur les lignes, callbacks stables (`useCallback`), sélecteurs `useMemo` (filtre/tri/meilleur prix), contexts séparés état/actions.
 - Carte : instance Leaflet unique, markers diffés par id (seuls les markers modifiés sont redessinés).
 - Cache en 4 niveaux : TanStack Query (mémoire, dédup) → `CachedStationRepository` (TTL 5 min, localStorage, repli hors ligne) → service worker → HTTP.

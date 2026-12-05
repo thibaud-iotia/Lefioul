@@ -14,6 +14,7 @@ import { useFavoriteIds } from '../favorites/useFavorites';
 import { useLocationState } from '../location/LocationProvider';
 import { LocationPrompt } from '../location/LocationPrompt';
 import { LazyMap, preloadMap } from '../map/LazyMap';
+import { useMapTilePreload } from '../map/useMapTilePreload';
 import { usePreferences, useUpdatePreferences } from '../preferences/usePreferences';
 import { useFilteredStations, useHighlights } from '../stations/useStations';
 import './home.css';
@@ -44,6 +45,8 @@ function HomeScreen() {
     const id = setTimeout(preloadMap, 1500); // Safari < 18 has no requestIdleCallback
     return () => clearTimeout(id);
   }, []);
+  // …and its tiles, once the prices are in: the Carte tab then opens covered instead of blank.
+  useMapTilePreload(location?.position, !isLoading);
 
   const cheapestPrice = cheapest ? getPrice(cheapest, fuel)?.value : undefined;
   const nearestPrice = nearest ? getPrice(nearest, fuel)?.value : undefined;

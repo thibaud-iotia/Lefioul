@@ -10,9 +10,15 @@
  *   BENCH_URL=http://127.0.0.1:4180/ ...      measure a build served elsewhere (compare builds)
  *   BENCH_NET=wifi,5g,4g,slow                 link profiles (default: all)
  *   BENCH_RUNS=3                              runs per profile (default: 2)
+ *   BENCH_HOME=cold,preload                   home screen modes (default: both)
  *
- * Per run: openCoveredMs / openSharpMs (first open until no blank / fully crisp), openBlank,
- * panBlank, panBlurry (% of the map × seconds), panPeakBlank (%), requests and kB downloaded.
+ * Home modes: the run waits on the home screen until the link is quiet, then opens the map tab.
+ * `preload` lets home preload the map tiles (src/features/map/tilePreload.ts); `cold` turns that off
+ * (emulated Data Saver), i.e. the map tab downloads its first screen itself.
+ *
+ * Per run: homeReq / homeKB (preview + preload), openCoveredMs / openSharpMs (first open until no
+ * blank / fully crisp), openBlank, panBlank, panBlurry (% of the map × seconds), panPeakBlank (%),
+ * requests and kB downloaded.
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -228,25 +234,42 @@ function integrate(samples: { t: number; blank: number; low: number }[]) {
 
 const selected = process.env.BENCH_NET ? process.env.BENCH_NET.split(',') : Object.keys(PROFILES);
 const RUNS = Number(process.env.BENCH_RUNS ?? 2);
+const HOME_MODES = (process.env.BENCH_HOME ?? 'cold,preload').split(',');
 
 test.use({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 
 for (const key of selected) {
   const profile = PROFILES[key]!;
+  for (const home of HOME_MODES)
   for (let run = 1; run <= RUNS; run++) {
-    test(`map tiles · ${profile.name} · run ${run}`, async ({ page }) => {
+    test(`map tiles · ${profile.name} · home ${home} · run ${run}`, async ({ page }) => {
       test.setTimeout(120_000);
+      if (home === 'cold') {
+        await page.addInitScript(() => {
+          Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) });
+        });
+      }
       await mockNetwork(page);
-      const app = new AppPage(page);
-      await app.ready();
-      // Home preview tiles come from the instant 1×1 mock; the map tab gets the simulated link.
+      // Every tile goes through the simulated link, the home preview and preload included.
       const link = new SimulatedLink(profile);
       await page.route(/data\.geopf\.fr\/wmts/, (r) => link.handle(r));
       page.on('requestfailed', (r) => {
         if (/data\.geopf\.fr\/wmts/.test(r.url())) link.cancel(r.url());
       });
+      const app = new AppPage(page);
+      await app.ready();
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 2 });
+
+      // On home past the preload's idle deadline, until the link has been quiet for a while.
+      const onHome = { since: Date.now(), quiet: Date.now() };
+      await expect
+        .poll(() => {
+          if (link.busy) onHome.quiet = Date.now();
+          return Date.now() - onHome.since >= 5000 && Date.now() - onHome.quiet >= 1500;
+        }, { timeout: 60_000, intervals: [100] })
+        .toBe(true);
+      const atHome = { requests: link.requests, bytes: link.bytes };
 
       await app.tab('Carte').click();
       const box = (await page.getByTestId('map-screen').getByTestId('map').boundingBox())!;
@@ -285,12 +308,15 @@ for (const key of selected) {
 
       const row = {
         profile: profile.name,
+        home,
         run,
+        homeReq: atHome.requests,
+        homeKB: Math.round(atHome.bytes / 1024),
         openCoveredMs: open.coveredMs,
         openSharpMs: open.crispMs,
         openBlank: +open.blank.toFixed(1),
-        openReq: before.requests,
-        openKB: Math.round(before.bytes / 1024),
+        openReq: before.requests - atHome.requests,
+        openKB: Math.round((before.bytes - atHome.bytes) / 1024),
         panBlank: +pans.blank.toFixed(1),
         panPeakBlank: +pans.peak.toFixed(0),
         panBlurry: +pans.low.toFixed(1),

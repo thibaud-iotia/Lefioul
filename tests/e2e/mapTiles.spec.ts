@@ -19,6 +19,16 @@ async function mapTilesSettled(page: Page) {
   await expect(screen.locator('.leaflet-tile:not(.leaflet-tile-loaded)')).toHaveCount(0);
 }
 
+/**
+ * Turns off the home screen's preload of the map tiles by emulating Data Saver
+ * (`navigator.connection.saveData`), for tests that measure a cold opening of the map tab.
+ */
+async function disableTilePreload(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) });
+  });
+}
+
 async function mapCenter(page: Page) {
   const box = (await page.getByTestId('map-screen').getByTestId('map').boundingBox())!;
   // Upper half: clear of the bottom sheet, below the filter bar.
@@ -98,6 +108,7 @@ const zoomOf = (url: string) => Number(new URL(url).searchParams.get('TILEMATRIX
 
 test.describe('Carte · file de téléchargement des tuiles', () => {
   test.beforeEach(async ({ app, page }) => {
+    await disableTilePreload(page);
     await app.ready();
     const preview = page.getByTestId('home-screen').getByTestId('map');
     await expect(preview.locator('.leaflet-tile:not(.leaflet-tile-loaded)')).toHaveCount(0);
@@ -128,6 +139,7 @@ test.describe('Carte · file de téléchargement des tuiles', () => {
 
 test.describe('Carte · données mobiles', () => {
   test('first opening of the map stays within a tile budget', async ({ page, app }) => {
+    await disableTilePreload(page);
     await app.ready();
     // Home preview fully loaded first, so its tiles aren't counted.
     const preview = page.getByTestId('home-screen').getByTestId('map');
@@ -172,5 +184,67 @@ test.describe('Static map previews', () => {
     await expect(preview.locator('.leaflet-tile-loaded').first()).toBeAttached();
     await expect(preview.locator('.leaflet-layer')).toHaveCount(1);
     await expect(preview.locator('.tiles-underlay')).toHaveCount(0);
+  });
+});
+
+test.describe('Carte · préchargement depuis l’accueil', () => {
+  /** Tile URLs requested while on the home screen, each answered after 60 ms (a fast link). */
+  async function recordHomeTiles(page: Page) {
+    const log = { home: new Set<string>(), onHome: true, last: Date.now() };
+    await page.route(TILE, async (route) => {
+      if (log.onHome) {
+        log.home.add(route.request().url());
+        log.last = Date.now();
+      }
+      await new Promise((r) => setTimeout(r, 60));
+      await route.fulfill({ body: PNG_1x1, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }).catch(() => undefined);
+    });
+    return log;
+  }
+
+  /** Stays on home past the preload's idle deadline, until no tile was requested for a while. */
+  async function settleOnHome(log: { last: number }) {
+    const since = Date.now();
+    await expect
+      .poll(() => Date.now() - since >= 5000 && Date.now() - log.last >= 1500, { timeout: 20_000, intervals: [250] })
+      .toBe(true);
+  }
+
+  /** URLs of the map tab's tiles that intersect the visible map (prefetch ring excluded). */
+  async function visibleMapTiles(page: Page) {
+    return page.getByTestId('map-screen').getByTestId('map').evaluate((host) => {
+      const view = host.getBoundingClientRect();
+      return Array.from(host.querySelectorAll('img.leaflet-tile'))
+        .filter((img) => {
+          const r = img.getBoundingClientRect();
+          return r.right > view.left && r.left < view.right && r.bottom > view.top && r.top < view.bottom;
+        })
+        .map((img) => img.getAttribute('src')!);
+    });
+  }
+
+  test('home fetches the map tab tiles once idle: every visible tile of the map was already loaded', async ({ page, app }) => {
+    const log = await recordHomeTiles(page);
+    await app.ready();
+    await settleOnHome(log);
+    log.onHome = false;
+    await app.tab('Carte').click();
+    await mapTilesSettled(page);
+    const visible = await visibleMapTiles(page);
+    // Low-res (zoom 14) and crisp retina (zoom 15) layers alike.
+    expect(new Set(visible.map(zoomOf))).toEqual(new Set([14, 15]));
+    expect(visible.filter((url) => !log.home.has(url)), 'visible map tiles not preloaded').toEqual([]);
+  });
+
+  test('Data Saver: home loads its preview only, not the map tab tiles', async ({ page, app }) => {
+    await disableTilePreload(page);
+    const log = await recordHomeTiles(page);
+    await app.ready();
+    await settleOnHome(log);
+    log.onHome = false;
+    await app.tab('Carte').click();
+    await mapTilesSettled(page);
+    const missing = (await visibleMapTiles(page)).filter((url) => !log.home.has(url));
+    expect(missing.length).toBeGreaterThan(0);
   });
 });
