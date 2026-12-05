@@ -12,6 +12,7 @@ import { LocationPrompt } from '../location/LocationPrompt';
 import { usePreferences, useUpdatePreferences } from '../preferences/usePreferences';
 import { useFilteredStations } from '../stations/useStations';
 import { LazyMap } from './LazyMap';
+import { MAP_TAB_ZOOM, SHEET_INSET, STATION_SHEET_INSET } from './mapView';
 import { StationSheet } from './StationSheet';
 import './mapScreen.css';
 
@@ -55,7 +56,8 @@ function MapScreen() {
         bestIds={bestIds}
         selectedId={selectedId}
         onSelect={select}
-        bottomInset={selected ? 300 : 150}
+        zoom={MAP_TAB_ZOOM}
+        bottomInset={selected ? STATION_SHEET_INSET : SHEET_INSET}
       />
 
       <div className="map-screen__top">
