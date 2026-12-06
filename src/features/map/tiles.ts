@@ -35,6 +35,14 @@ export const FAST_TILE_MS = 400;
 /** A tile this slow: tiles are queuing on the link, a quarter fewer slots. */
 export const SLOW_TILE_MS = 700;
 
+/**
+ * During a pinch, downloads start once the fingers have held still this long. A fast pinch-out
+ * crosses a zoom level every ~100 ms: the tiles of a level it only passes through, and those its
+ * edges reveal on the way, would be stopped before they arrive. The snap at the end of the pinch,
+ * on the final level, starts them at once.
+ */
+export const PINCH_SETTLE_MS = 150;
+
 /** A tile that loads faster than this came from a cache: shown at once instead of fading in. */
 export const CACHED_LOAD_MS = 50;
 /** Leaflet's tile fade-in (GridLayer._updateOpacity). */
@@ -61,6 +69,21 @@ export interface TileRequest {
   drop(): void;
 }
 
+/**
+ * Downloads a tile's bytes. A fetch, not the <img> itself: aborting it really stops the transfer.
+ * WebKit (iOS Safari) keeps downloading an <img> whose src Leaflet swaps out to cancel it, so on a
+ * fast zoom-out the zoom levels the map only passed through kept the link busy for seconds.
+ * Same CORS mode as `crossOrigin: true` images; the response lands in the HTTP cache (Plan IGN:
+ * max-age of 3 weeks) and the service worker's tile cache.
+ */
+export type TileFetcher = (url: string, signal: AbortSignal) => Promise<Blob>;
+
+export const fetchTile: TileFetcher = async (url, signal) => {
+  const res = await fetch(url, { signal, mode: 'cors', credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`tile HTTP ${res.status}`);
+  return res.blob();
+};
+
 /** Tile URLs loaded during this session: the memory/HTTP cache or the service worker answers them. */
 const sessionTiles = new Set<string>();
 const SESSION_TILES_MAX = 4000;
@@ -73,6 +96,15 @@ export interface TileSchedulerOptions {
   stallMs?: number;
   /** URLs known to be cached: they skip the queue. Defaults to the tiles loaded this session. */
   cached?: Set<string>;
+  /** Network download (tests). */
+  fetchTile?: TileFetcher;
+  /**
+   * Network tiles are fetched, so that `cancel` stops their transfer (default). `false`: the image
+   * downloads its URL itself, for a queue that never stops a running download (the home preload):
+   * two <img> of one URL share a single request in flight, a fetch and an <img> download it twice,
+   * and the home preview's own tiles are the preload's low-res ones.
+   */
+  abortable?: boolean;
 }
 
 /**
@@ -80,6 +112,10 @@ export interface TileSchedulerOptions {
  * rank each time a slot frees up, so the first paint and each pan get the tiles that matter first
  * instead of all of them late. Off-screen (prefetch) tiles may hold half the slots at most, so a
  * pan's visible tiles never wait behind them. Tiles already loaded this session skip the queue.
+ *
+ * Network tiles are fetched (see `fetchTile`), then shown from memory: a slot is held exactly as long
+ * as a transfer uses the link, and a tile that leaves the map aborts its transfer, in every browser
+ * (unless `abortable: false`).
  *
  * `limit` starts at `minInFlight` (slow 4G: more would only share the same bandwidth) and grows by
  * one for each tile downloaded within `FAST_TILE_MS` while others wait (5G, Wi-Fi: the server
@@ -93,17 +129,34 @@ export class TileScheduler {
   limit: number;
   private readonly stallMs: number;
   private readonly cached: Set<string>;
+  private readonly fetchTile: TileFetcher;
+  private readonly abortable: boolean;
   private queue: TileRequest[] = [];
+  /** Slots: downloads counted against `limit` (a stalled one gives its slot back but keeps going). */
   private inFlight = new Map<HTMLImageElement, { timer: ReturnType<typeof setTimeout>; prefetch: boolean }>();
+  /** Every transfer still running, stalled ones included, so that `cancel` can stop it. */
+  private downloads = new Map<HTMLImageElement, AbortController>();
   private started = new WeakMap<HTMLImageElement, number>();
+  /** How long each fetched tile took to arrive (decoding the image comes on top). */
+  private fetchMs = new WeakMap<HTMLImageElement, number>();
   private flushQueued = false;
+  private holdTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor({ minInFlight = MIN_TILES_IN_FLIGHT, maxInFlight = MAX_TILES_IN_FLIGHT, stallMs = 10_000, cached = sessionTiles }: TileSchedulerOptions = {}) {
+  constructor({
+    minInFlight = MIN_TILES_IN_FLIGHT,
+    maxInFlight = MAX_TILES_IN_FLIGHT,
+    stallMs = 10_000,
+    cached = sessionTiles,
+    fetchTile: fetcher = fetchTile,
+    abortable = true,
+  }: TileSchedulerOptions = {}) {
     this.minInFlight = Math.min(minInFlight, maxInFlight);
     this.maxInFlight = maxInFlight;
     this.limit = this.minInFlight;
     this.stallMs = stallMs;
     this.cached = cached;
+    this.fetchTile = fetcher;
+    this.abortable = abortable;
   }
 
   /** Requests waiting for a slot. */
@@ -116,6 +169,11 @@ export class TileScheduler {
     return this.inFlight.size;
   }
 
+  /** The tile's network download is running (it may have given its slot back after a stall). */
+  downloading(img: HTMLImageElement) {
+    return this.downloads.has(img);
+  }
+
   request(req: TileRequest) {
     if (this.cached.has(req.url)) {
       this.load(req, false, false);
@@ -125,16 +183,49 @@ export class TileScheduler {
     this.scheduleFlush();
   }
 
-  /** The tile left the map: forget it, or free its slot if it was downloading. */
+  /** The tile left the map: forget it, or stop its download and free its slot. */
   cancel(img: HTMLImageElement) {
     const i = this.queue.findIndex((r) => r.img === img);
     if (i !== -1) this.queue.splice(i, 1);
+    const download = this.downloads.get(img);
+    if (download) {
+      this.downloads.delete(img);
+      download.abort();
+    }
     this.release(img);
+  }
+
+  /** Starts no download for `ms` (tiles keep queuing, cached ones still show): the map is zooming through levels. */
+  hold(ms: number) {
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => this.resume(), ms);
+  }
+
+  /** Ends a `hold`. */
+  resume() {
+    if (this.holdTimer === undefined) return;
+    clearTimeout(this.holdTimer);
+    this.holdTimer = undefined;
+    this.scheduleFlush();
+  }
+
+  /** Downloads are on `hold`. */
+  get held() {
+    return this.holdTimer !== undefined;
   }
 
   /** `performance.now()` when the tile's download started, if it has. */
   startedAt(img: HTMLImageElement) {
     return this.started.get(img);
+  }
+
+  /**
+   * How long the tile took to load, to call at its `load` event: the download alone for a fetched
+   * tile, so that a cache answer stays under `CACHED_LOAD_MS` whatever decoding costs.
+   */
+  loadMs(img: HTMLImageElement) {
+    const started = this.started.get(img);
+    return started === undefined ? undefined : (this.fetchMs.get(img) ?? performance.now() - started);
   }
 
   private scheduleFlush() {
@@ -149,7 +240,7 @@ export class TileScheduler {
 
   private flush() {
     let free = this.limit - this.inFlight.size;
-    if (free <= 0 || !this.queue.length) return;
+    if (free <= 0 || !this.queue.length || this.held) return;
     let prefetchFree = Math.ceil(this.limit / 2);
     for (const slot of this.inFlight.values()) if (slot.prefetch) prefetchFree -= 1;
 
@@ -179,21 +270,52 @@ export class TileScheduler {
   }
 
   private load({ img, url }: TileRequest, network: boolean, prefetch: boolean) {
-    this.started.set(img, performance.now());
+    const start = performance.now();
+    this.started.set(img, start);
     if (network) this.inFlight.set(img, { timer: setTimeout(() => this.release(img), this.stallMs), prefetch });
-    img.addEventListener(
-      'load',
-      () => {
-        // Leaflet swaps in an empty image to abort a tile: that one loads too, but caches nothing.
-        if (img.getAttribute('src') !== url) return this.release(img);
+    if (!network || !this.abortable) {
+      // A cache hit reads straight from the HTTP cache or the service worker; a network one holds its slot until loaded.
+      img.addEventListener(
+        'load',
+        () => {
+          // Leaflet swaps in an empty image to abort a tile: that one loads too, but caches nothing.
+          if (img.getAttribute('src') === url) {
+            this.remember(url);
+            if (this.inFlight.has(img)) this.adapt(performance.now() - start);
+          }
+          this.release(img);
+        },
+        { once: true },
+      );
+      img.addEventListener('error', () => this.release(img), { once: true });
+      img.src = url;
+      return;
+    }
+    const download = new AbortController();
+    this.downloads.set(img, download);
+    this.fetchTile(url, download.signal).then(
+      (blob) => {
+        if (download.signal.aborted) return;
+        const ms = performance.now() - start;
+        this.fetchMs.set(img, ms);
+        this.downloads.delete(img);
         this.remember(url);
-        if (network && this.inFlight.has(img)) this.adapt(performance.now() - this.started.get(img)!);
+        if (this.inFlight.has(img)) this.adapt(ms);
         this.release(img);
+        const objectUrl = URL.createObjectURL(blob);
+        const revoke = () => URL.revokeObjectURL(objectUrl);
+        img.addEventListener('load', revoke, { once: true });
+        img.addEventListener('error', revoke, { once: true });
+        img.src = objectUrl;
       },
-      { once: true },
+      () => {
+        if (download.signal.aborted) return;
+        this.downloads.delete(img);
+        this.release(img);
+        // Leaflet's tile error path, as for a failed <img>.
+        img.dispatchEvent(new Event('error'));
+      },
     );
-    img.addEventListener('error', () => this.release(img), { once: true });
-    img.src = url;
   }
 
   private adapt(ms: number) {
@@ -235,6 +357,9 @@ export interface PrefetchTileLayerOptions extends L.TileLayerOptions {
 type TileRecord = { el: HTMLElement; coords: L.Coords; current: boolean; loaded?: number };
 
 interface TileLayerInternals {
+  _abortLoading(): void;
+  _resetView(e?: { pinch?: boolean }): void;
+  _animateZoom(e: L.ZoomAnimEvent): void;
   _getTiledPixelBounds(center: L.LatLng): L.Bounds;
   _removeTile(key: string): void;
   _tileReady(coords: L.Coords, err: Error | undefined, tile: HTMLElement): void;
@@ -325,6 +450,38 @@ export class PrefetchTileLayer extends L.TileLayer {
     return tier * RANK_TIER + distance;
   }
 
+  /**
+   * Map `zoom` event. Each step of a pinch puts the queue on hold (`PINCH_SETTLE_MS`); any other
+   * zoom (the pinch's final snap included) is where the map stays: downloads go.
+   */
+  _resetView(e?: { pinch?: boolean }) {
+    stock._resetView.call(this, e);
+    const scheduler = this.options.scheduler;
+    if (!scheduler) return;
+    if (e?.pinch) scheduler.hold(PINCH_SETTLE_MS);
+    else scheduler.resume();
+  }
+
+  /** Zoom animation (double tap, end of a pinch): its target level is final. */
+  _animateZoom(e: L.ZoomAnimEvent) {
+    stock._animateZoom.call(this, e);
+    this.options.scheduler?.resume();
+  }
+
+  /**
+   * The tile zoom changed: stock Leaflet aborts the old levels' images still loading, i.e. with a
+   * src and not `complete`. Through the queue a tile has no src until its bytes arrived, so it
+   * would neither be aborted nor leave the map: remove every unloaded tile of another level, which
+   * also stops its download. Loaded ones stay, as stock, to cover the map until the new level loads.
+   */
+  _abortLoading() {
+    if (!this.options.scheduler) return stock._abortLoading.call(this);
+    for (const key in this._tiles) {
+      const tile = this._tiles[key] as unknown as TileRecord;
+      if (tile.coords.z !== this._tileZoom && tile.loaded === undefined) this._removeTile(key);
+    }
+  }
+
   _removeTile(key: string) {
     const tile = this._tiles[key];
     if (tile) this.options.scheduler?.cancel(tile.el as HTMLImageElement);
@@ -333,10 +490,10 @@ export class PrefetchTileLayer extends L.TileLayer {
 
   _tileReady(coords: L.Coords, err: Error | undefined, img: HTMLElement) {
     stock._tileReady.call(this, coords, err, img);
-    const started = this.options.scheduler?.startedAt(img as HTMLImageElement);
+    const ms = this.options.scheduler?.loadMs(img as HTMLImageElement);
     const tile = this._tiles[this._tileCoordsToKey(coords)] as unknown as TileRecord | undefined;
-    if (err || started === undefined || tile?.el !== img || tile.loaded === undefined) return;
-    if (performance.now() - started < CACHED_LOAD_MS) {
+    if (err || ms === undefined || tile?.el !== img || tile.loaded === undefined) return;
+    if (ms < CACHED_LOAD_MS) {
       // Cache hit: skip the 200 ms fade, so a revisited area shows whole instead of square by square.
       tile.loaded -= FADE_MS;
       L.DomUtil.setOpacity(img, 1);

@@ -18,9 +18,11 @@ test.describe('1a · Carte + 2b · Bottom sheet', () => {
 
   test('base map comes from Plan IGN (keyless), never from CARTO', async ({ page }) => {
     // CARTO now serves an "API KEY REQUIRED" image to keyless requests.
-    const tiles = page.locator('.leaflet-tile-pane img');
-    await expect(tiles.first()).toHaveAttribute('src', /^https:\/\/data\.geopf\.fr\/wmts\?.*LAYER=GEOGRAPHICALGRIDSYSTEMS\.PLANIGNV2/);
-    expect(await tiles.evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).src.includes('cartocdn')).length)).toBe(0);
+    // The map tab shows downloaded tiles through blob: URLs: check what was requested instead.
+    await expect(page.getByTestId('map-screen').locator('.leaflet-tile-loaded').first()).toBeAttached();
+    const requested = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
+    expect(requested.some((url) => /^https:\/\/data\.geopf\.fr\/wmts\?.*LAYER=GEOGRAPHICALGRIDSYSTEMS\.PLANIGNV2/.test(url))).toBe(true);
+    expect(requested.filter((url) => url.includes('cartocdn'))).toEqual([]);
     await expect(page.locator('.leaflet-control-attribution')).toContainText('IGN');
   });
 

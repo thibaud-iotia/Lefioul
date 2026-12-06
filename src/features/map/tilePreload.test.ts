@@ -2,6 +2,7 @@ import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBaseLayers, PrefetchTileLayer, TILE_URL, TileScheduler } from './tiles';
 import { MAP_TAB_ZOOM, SHEET_INSET } from './mapView';
+import { FakeTileNetwork } from '../../test/fakeTileNetwork';
 import { FAST_LINK_BASE_MS, FAST_LINK_MS_PER_TILE, planMapTiles, preloadMapTiles, type ConnectionInfo, type TilePlan } from './tilePreload';
 
 type Tile = { el: HTMLImageElement; coords: L.Coords; current: boolean };
@@ -91,10 +92,11 @@ describe('preloadMapTiles', () => {
     crisp: Array.from({ length: 40 }, (_, i) => `https://tiles.test/crisp/${i}`),
   };
 
-  /** Preload with a recording image factory and a fixed 6-slot queue. */
+  /** Preload with a recording image factory, a fake network and a fixed 6-slot queue. */
   function start(connection?: ConnectionInfo, { plan = PLAN, cached = new Set<string>() } = {}) {
     const images: HTMLImageElement[] = [];
-    const scheduler = new TileScheduler({ minInFlight: 6, maxInFlight: 6, cached });
+    const net = new FakeTileNetwork();
+    const scheduler = new TileScheduler({ minInFlight: 6, maxInFlight: 6, cached, fetchTile: net.fetch });
     const createImage = () => {
       const img = document.createElement('img');
       images.push(img);
@@ -103,21 +105,25 @@ describe('preloadMapTiles', () => {
     const preload = preloadMapTiles(plan, { connection, scheduler, createImage });
     let outcome: string | undefined;
     void preload.done.then((o) => (outcome = o));
-    const inFlight = () => images.filter((i) => i.getAttribute('src') && !i.dataset.done);
-    const requested = () => images.filter((i) => i.getAttribute('src')).map((i) => i.getAttribute('src')!);
+    /** Images given something to show (downloaded bytes, or a cached URL) that haven't loaded yet. */
+    const showing = () => images.filter((i) => i.getAttribute('src') && !i.dataset.done);
+    /** URLs downloaded, in request order. */
+    const requested = () => net.urls;
     /** Answers every download in flight after `ms`, round after round, until nothing is left. */
     async function serve(ms: number) {
       await microtasks();
-      for (let round = 0; round < 50 && inFlight().length; round++) {
+      for (let round = 0; round < 50 && (net.pending.length || showing().length); round++) {
         vi.advanceTimersByTime(ms);
-        for (const img of inFlight()) {
+        for (const d of net.pending) d.answer();
+        await microtasks();
+        for (const img of showing()) {
           img.dataset.done = '1';
           img.dispatchEvent(new Event('load'));
         }
         await microtasks();
       }
     }
-    return { preload, images, scheduler, serve, requested, outcome: () => outcome };
+    return { preload, images, net, scheduler, serve, requested, outcome: () => outcome };
   }
 
   it('low-res tiles first, nearest first; on a fast link the crisp tiles follow', async () => {
@@ -176,9 +182,10 @@ describe('preloadMapTiles', () => {
     await microtasks();
     expect(run.requested()).toHaveLength(6);
     run.preload.cancel();
+    expect(run.net.aborted).toHaveLength(0); // those in flight finish into the cache, for the map tab
     await run.serve(100);
     expect(run.outcome()).toBe('cancelled');
-    expect(run.requested()).toHaveLength(6); // those in flight finish into the cache
+    expect(run.requested()).toHaveLength(6);
     expect(run.scheduler.queued).toBe(0);
     expect(run.scheduler.active).toBe(0);
   });
@@ -193,8 +200,7 @@ describe('preloadMapTiles', () => {
   it('a failed tile does not hold the preload back', async () => {
     const run = start(undefined, { plan: { lowRes: PLAN.lowRes.slice(0, 2), crisp: PLAN.crisp.slice(0, 2) } });
     await microtasks();
-    run.images[0]!.dataset.done = '1';
-    run.images[0]!.dispatchEvent(new Event('error'));
+    run.net.downloads[0]!.fail();
     await run.serve(100);
     expect(run.outcome()).toBe('complete');
   });

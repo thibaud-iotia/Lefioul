@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 
 const TILE = /data\.geopf\.fr\/wmts/;
 
@@ -13,10 +13,10 @@ function countTiles(page: Page) {
 }
 
 /** Waits until every tile of the map tab is in the DOM and loaded (`networkidle` resolves at once once reached). */
-async function mapTilesSettled(page: Page) {
+async function mapTilesSettled(page: Page, timeout?: number) {
   const screen = page.getByTestId('map-screen');
-  await expect(screen.locator('.tiles-crisp .leaflet-tile-loaded').first()).toBeAttached();
-  await expect(screen.locator('.leaflet-tile:not(.leaflet-tile-loaded)')).toHaveCount(0);
+  await expect(screen.locator('.tiles-crisp .leaflet-tile-loaded').first()).toBeAttached({ timeout });
+  await expect(screen.locator('.leaflet-tile:not(.leaflet-tile-loaded)')).toHaveCount(0, { timeout });
 }
 
 /**
@@ -134,6 +134,80 @@ test.describe('Carte · file de téléchargement des tuiles', () => {
     expect(log.urls.length).toBeGreaterThan(12);
     expect(log.maxPending).toBeGreaterThan(1);
     expect(log.maxPending, 'tile downloads in flight at once').toBeLessThanOrEqual(6);
+  });
+});
+
+test.describe('Carte · dézoom rapide', () => {
+  /**
+   * Tile downloads answered after `ms`, recording which ones finished and which the page cancelled.
+   * A URL already served answers at once and isn't recorded: a real browser reads it from its HTTP
+   * cache (Playwright routing turns that cache off). So do <img> requests: the map's queue fetches
+   * tiles, and only points an image straight at a URL it has already loaded.
+   */
+  async function trackTiles(page: Page, ms: number) {
+    const log = { finished: [] as string[], cancelled: [] as string[] };
+    const served = new Set<string>();
+    const downloads = new WeakSet<Request>();
+    await page.route(TILE, async (route) => {
+      const url = route.request().url();
+      if (!served.has(url) && route.request().resourceType() !== 'image') {
+        downloads.add(route.request());
+        await new Promise((r) => setTimeout(r, ms));
+      }
+      served.add(url);
+      await route.fulfill({ body: PNG_1x1, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }).catch(() => undefined);
+    });
+    page.on('requestfinished', (r) => downloads.has(r) && log.finished.push(r.url()));
+    page.on('requestfailed', (r) => downloads.has(r) && log.cancelled.push(r.url()));
+    return log;
+  }
+
+  test.beforeEach(async ({ app, page }) => {
+    await disableTilePreload(page);
+    await app.ready();
+    await app.tab('Carte').click();
+    await mapTilesSettled(page);
+  });
+
+  test('tiles of the levels the map leaves are cancelled, not downloaded to the end (iOS kept them all)', async ({ page }) => {
+    // Slow tiles: none of a level arrives before the next zoom step (~350 ms).
+    const log = await trackTiles(page, 1000);
+    const host = page.getByTestId('map-screen').getByTestId('map');
+    await host.focus();
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Minus'); // zoom 14 → 10, one animated step at a time
+      // Leaflet ignores a zoom key during the zoom animation: wait for its end.
+      const pane = host.locator('.leaflet-map-pane');
+      await expect(pane).toHaveClass(/leaflet-zoom-anim/, { timeout: 1000 }).catch(() => undefined);
+      await expect(pane).not.toHaveClass(/leaflet-zoom-anim/);
+      await page.waitForTimeout(100);
+    }
+    await mapTilesSettled(page, 30_000);
+    // Zooming out, the final level is the lowest: underlay at TILEMATRIX z, crisp retina tiles at z + 1.
+    const finalZoom = Math.min(...log.finished.map(zoomOf));
+    const final = new Set([finalZoom, finalZoom + 1]);
+    expect(finalZoom, 'final zoom').toBeLessThanOrEqual(11);
+    expect(log.cancelled.length, 'tile downloads cancelled').toBeGreaterThan(0);
+    expect(log.finished.filter((u) => !final.has(zoomOf(u))), 'tiles of left levels downloaded to the end').toEqual([]);
+  });
+
+  test('a fast pinch out ends with the whole map loaded at the new zoom', async ({ page }, info) => {
+    test.skip(info.project.name !== 'android-chromium', 'pinch gestures need Chromium (CDP)');
+    const log = await trackTiles(page, 300);
+    const box = (await page.getByTestId('map-screen').getByTestId('map').boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.synthesizePinchGesture', {
+      x: box.x + box.width / 2,
+      y: box.y + box.height * 0.4,
+      scaleFactor: 0.3, // 14 → 12 (CDP ignores smaller factors)
+      relativeSpeed: 2500,
+      gestureSourceType: 'touch',
+    });
+    await mapTilesSettled(page, 20_000);
+    expect(log.finished.length).toBeGreaterThan(0);
+    // Nothing starts while the fingers move: no download for a level the pinch only crossed.
+    expect(log.cancelled, 'downloads started then stopped during the pinch').toEqual([]);
+    expect(log.finished.length, 'tile downloads for the pinch').toBeLessThanOrEqual(60);
   });
 });
 

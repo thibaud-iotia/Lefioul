@@ -136,7 +136,8 @@ export function preloadMapTiles(plan: TilePlan, { connection, scheduler, createI
   if (connection?.saveData || type === 'slow-2g' || type === '2g' || !plan.lowRes.length) {
     return { done: Promise.resolve('skipped'), cancel: () => undefined };
   }
-  const queue = scheduler ?? new TileScheduler({ minInFlight: PRELOAD_MIN_IN_FLIGHT, maxInFlight: PRELOAD_MAX_IN_FLIGHT });
+  // Not abortable: cancelling never stops a running download, and the home preview's <img> share the low-res ones.
+  const queue = scheduler ?? new TileScheduler({ minInFlight: PRELOAD_MIN_IN_FLIGHT, maxInFlight: PRELOAD_MAX_IN_FLIGHT, abortable: false });
   const waiting = new Set<HTMLImageElement>();
   let cancelled = false;
   let resolveCancel: (outcome: PreloadOutcome) => void = () => undefined;
@@ -157,8 +158,9 @@ export function preloadMapTiles(plan: TilePlan, { connection, scheduler, createI
         const settle = (ok: boolean) => {
           if (!waiting.delete(img)) return;
           const started = queue.startedAt(img);
+          const ms = queue.loadMs(img);
           const now = performance.now();
-          if (ok && started !== undefined && now - started >= CACHED_LOAD_MS) {
+          if (ok && started !== undefined && ms !== undefined && ms >= CACHED_LOAD_MS) {
             network += 1;
             first = Math.min(first, started);
             last = Math.max(last, now);
@@ -188,7 +190,8 @@ export function preloadMapTiles(plan: TilePlan, { connection, scheduler, createI
     cancel() {
       if (cancelled) return;
       cancelled = true;
-      for (const img of waiting) queue.cancel(img);
+      // The tiles still downloading finish into the cache: the map tab, likely opening now, wants them.
+      for (const img of waiting) if (!queue.downloading(img)) queue.cancel(img);
       waiting.clear();
       resolveCancel('cancelled');
     },
