@@ -1,5 +1,27 @@
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/app';
 import { TITLES } from './fixtures/stations';
+
+/**
+ * One-finger vertical swipe made of real TouchEvents, dispatched where a thumb would land.
+ * Records whether the sheet cancelled the touchmoves: on iOS that is the only way to stop Safari's own pan
+ * (it ignores `touch-action`), which otherwise fires pointercancel and eats the gesture.
+ */
+async function swipe(page: Page, target: Locator, dy: number) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __moves?: boolean[] };
+    if (!w.__moves) window.addEventListener('touchmove', (e) => w.__moves!.push(e.defaultPrevented));
+    w.__moves = [];
+  });
+  const box = (await target.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + Math.min(box.height / 2, 30);
+  const at = (clientY: number) => [{ identifier: 1, clientX: x, clientY }];
+  await target.dispatchEvent('touchstart', { touches: at(y), changedTouches: at(y) });
+  for (let i = 1; i <= 6; i++) await target.dispatchEvent('touchmove', { touches: at(y + (dy * i) / 6), changedTouches: at(y + (dy * i) / 6) });
+  await target.dispatchEvent('touchend', { touches: [], changedTouches: at(y + dy) });
+  return page.evaluate(() => (window as unknown as { __moves: boolean[] }).__moves);
+}
 
 test.describe('1a · Carte + 2b · Bottom sheet', () => {
   test.beforeEach(async ({ app }) => {
@@ -49,6 +71,54 @@ test.describe('1a · Carte + 2b · Bottom sheet', () => {
     await page.getByTestId('station-row').first().click();
     await page.getByTestId('station-sheet').getByRole('button', { name: /historique/ }).click();
     await expect(page.getByTestId('station-screen')).toBeVisible();
+  });
+
+  test('swipe up on the station list shows every station, swipe down folds it', async ({ page }) => {
+    const sheet = page.getByTestId('list-sheet');
+    const rows = sheet.getByTestId('station-row');
+    await expect(rows).toHaveCount(2);
+
+    const moves = await swipe(page, rows.first(), -120);
+    expect(moves.length).toBeGreaterThan(0);
+    expect(moves.slice(1).every(Boolean)).toBe(true);
+    await expect(rows).toHaveCount(5);
+    await expect(sheet.getByRole('button', { name: 'Réduire la liste' })).toHaveAttribute('aria-expanded', 'true');
+
+    // Stays below the search field and the filters, which remain usable.
+    const filters = await page.getByRole('group', { name: 'Filtres' }).boundingBox();
+    const sheetBox = await sheet.boundingBox();
+    expect(sheetBox!.y).toBeGreaterThanOrEqual(filters!.y + filters!.height);
+    await expect(rows.last()).toBeInViewport();
+
+    await swipe(page, sheet.getByRole('button', { name: 'Réduire la liste' }), 120);
+    await expect(rows).toHaveCount(2);
+  });
+
+  test('tapping the list grip expands it, then a row opens its station', async ({ page }) => {
+    const sheet = page.getByTestId('list-sheet');
+    await sheet.getByRole('button', { name: 'Voir les 5 stations' }).click();
+    await expect(sheet.getByTestId('station-row')).toHaveCount(5);
+    await sheet.getByTestId('station-row').filter({ hasText: TITLES.station2 }).click();
+    await expect(page.getByTestId('station-sheet').getByRole('heading', { name: TITLES.station2 })).toBeVisible();
+  });
+
+  test('swipe up on the station sheet opens the full page (history, hours)', async ({ page }) => {
+    await page.locator('.price-pin', { hasText: '1,72' }).click();
+    const sheet = page.getByTestId('station-sheet');
+    await expect(sheet).toBeVisible();
+    await expect(sheet).not.toHaveAttribute('data-dragging');
+    const moves = await swipe(page, sheet.locator('.price-tiles'), -120);
+    expect(moves.slice(1).every(Boolean)).toBe(true);
+    await expect(page.getByTestId('station-screen')).toBeVisible();
+  });
+
+  test('swipe down on the station sheet closes it', async ({ page }) => {
+    await page.locator('.price-pin', { hasText: '1,72' }).click();
+    const sheet = page.getByTestId('station-sheet');
+    await expect(sheet).toBeVisible();
+    await swipe(page, sheet.getByRole('heading'), 120);
+    await expect(sheet).toBeHidden();
+    await expect(page.getByTestId('list-sheet')).toBeVisible();
   });
 
   test('"Ouvert" filter hides closed stations', async ({ page }) => {

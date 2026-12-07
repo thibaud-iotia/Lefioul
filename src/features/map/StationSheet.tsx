@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react';
+import { memo, useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { X } from 'lucide-react';
 import type { FuelType } from '../../domain/fuel';
@@ -7,6 +7,7 @@ import { getOpenStatus, openStatusLabel, formatClock } from '../../domain/openin
 import { stationTitle, type StationView } from '../../domain/station';
 import { ButtonLink, FavoriteStar, Tag } from '../../ui/ds';
 import { directionsUrl, OpenBadge, PriceTiles, serviceTags } from '../../ui/station';
+import { useSheetSwipe, type SwipeDirection } from './useSheetSwipe';
 
 interface Props {
   station: StationView;
@@ -16,24 +17,27 @@ interface Props {
   onClose: () => void;
 }
 
-/** 2b — Fiche station en bottom sheet sur la carte. Swipe up → fiche complète (2a). */
+/** 2b — Fiche station en bottom sheet sur la carte. Swipe up → fiche complète (2a), swipe down → fermer. */
 export const StationSheet = memo(function StationSheet({ station, fuel, isFavorite, onToggleFavorite, onClose }: Props) {
   const navigate = useNavigate();
-  const startY = useRef<number | null>(null);
   const status = getOpenStatus(station.hours);
   const title = stationTitle(station);
   const openDetail = () => navigate(`/station/${station.id}`);
+  const onSwipe = useCallback(
+    (direction: SwipeDirection) => {
+      if (direction === 'up') void navigate(`/station/${station.id}`);
+      else onClose();
+    },
+    [navigate, station.id, onClose],
+  );
+  const ref = useSheetSwipe<HTMLElement>(onSwipe);
 
   return (
     <section
       className="sheet sheet--station"
       aria-label={`Station ${title}`}
       data-testid="station-sheet"
-      onPointerDown={(e) => (startY.current = e.clientY)}
-      onPointerUp={(e) => {
-        if (startY.current !== null && startY.current - e.clientY > 60) openDetail();
-        startY.current = null;
-      }}
+      ref={ref}
     >
       <button type="button" className="sheet__handle" aria-label="Voir la fiche complète" onClick={openDetail} />
       <div className="sheet__title-row">

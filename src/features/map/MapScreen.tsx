@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Chip } from '../../ui/ds';
-import { FuelChips, StationRow } from '../../ui/station';
-import { Skeleton } from '../../ui/layout';
+import { FuelChips } from '../../ui/station';
 import { withRenderProfiler } from '../../perf/withRenderProfiler';
 import type { FuelType } from '../../domain/fuel';
 import { useFavoriteIds, useToggleFavorite } from '../favorites/useFavorites';
@@ -13,10 +12,9 @@ import { usePreferences, useUpdatePreferences } from '../preferences/usePreferen
 import { useFilteredStations } from '../stations/useStations';
 import { LazyMap } from './LazyMap';
 import { MAP_TAB_ZOOM, SHEET_INSET, STATION_SHEET_INSET } from './mapView';
+import { StationListSheet } from './StationListSheet';
 import { StationSheet } from './StationSheet';
 import './mapScreen.css';
-
-const SHEET_ROWS = 2;
 
 /** 1a — Carte d'abord + bottom sheet ; tap sur un pin → fiche 2b. */
 function MapScreen() {
@@ -24,6 +22,7 @@ function MapScreen() {
   const { prefs } = usePreferences();
   const updatePrefs = useUpdatePreferences();
   const [openOnly, setOpenOnly] = useState(false);
+  const [listExpanded, setListExpanded] = useState(false);
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('station');
 
@@ -33,7 +32,6 @@ function MapScreen() {
   const toggleFavorite = useToggleFavorite();
 
   const selected = useMemo(() => stations.find((s) => s.id === selectedId), [stations, selectedId]);
-  const sheetRows = useMemo(() => stations.slice(0, SHEET_ROWS), [stations]);
 
   const select = useCallback((id: string) => setParams({ station: id }), [setParams]);
   const close = useCallback(() => setParams({}, { replace: true }), [setParams]);
@@ -79,26 +77,17 @@ function MapScreen() {
           onClose={close}
         />
       ) : (
-        <section className="sheet" aria-label="Stations les moins chères">
-          <div className="sheet__grip" aria-hidden />
-          {isLoading && sheetRows.length === 0 ? (
-            <Skeleton count={2} height={62} />
-          ) : sheetRows.length === 0 ? (
-            <div className="state">Aucune station dans ce rayon.</div>
-          ) : (
-            sheetRows.map((s) => (
-              <StationRow
-                key={s.id}
-                station={s}
-                fuel={fuel}
-                isBest={bestIds.has(s.id)}
-                isFavorite={favorites.has(s.id)}
-                onToggleFavorite={toggleFavorite}
-                onSelect={select}
-              />
-            ))
-          )}
-        </section>
+        <StationListSheet
+          stations={stations}
+          fuel={fuel}
+          bestIds={bestIds}
+          favorites={favorites}
+          isLoading={isLoading}
+          expanded={listExpanded}
+          onExpandedChange={setListExpanded}
+          onToggleFavorite={toggleFavorite}
+          onSelect={select}
+        />
       )}
     </div>
   );

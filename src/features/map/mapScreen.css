@@ -45,16 +45,65 @@
   background: var(--surface-card);
   box-shadow: var(--sheet-shadow);
   animation: sheet-in var(--dur-slow) var(--ease-out);
+  /* Swipe offset set by useSheetSwipe while the finger is down; springs back on release. */
+  transform: translateY(var(--sheet-drag, 0px));
+  transition: transform var(--dur-slow) var(--ease-out);
+  /* Chrome/Android: vertical drags belong to the sheet (iOS ignores this: useSheetSwipe cancels the touchmove). */
+  touch-action: none;
+}
+/* Covers the map below the sheet while it is pulled up. */
+.sheet::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 40px;
+  background: inherit;
+}
+.sheet[data-dragging] {
+  transition: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .sheet--station {
   gap: 12px;
   padding: 10px 20px 16px;
-  touch-action: pan-x;
 }
 @keyframes sheet-in {
   from {
     transform: translateY(40px);
     opacity: 0;
+  }
+}
+
+/* 1a list: two rows, swipe up for the whole list (scrolls inside the sheet). */
+.sheet__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.sheet--expanded {
+  /* Stops below the search field and the filter chips. */
+  max-height: calc(100% - var(--safe-top) - 130px);
+  animation: sheet-grow var(--dur-slow) var(--ease-out);
+}
+/* Collapsed again: shrink in place, no entrance fade. */
+.sheet--settled {
+  animation: none;
+}
+.sheet--expanded .sheet__list {
+  flex: 1;
+  margin: 0 -16px -12px;
+  padding: 0 16px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+@keyframes sheet-grow {
+  from {
+    transform: translateY(min(40%, 240px));
   }
 }
 .sheet__grip,
